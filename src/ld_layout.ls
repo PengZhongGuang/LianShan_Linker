@@ -1,0 +1,250 @@
+// Lian Shan Linker/src/ld_layout.ls
+// 段/节排布：把每个 .o 的 __text/__cstring/__data/__bss/__proof 排到输出
+//
+// 规避坑：
+//   - 段表用 SoA，下标走 ld_load_at
+//   - 函数参数 ≤5
+//   - 「无」哨兵用 LD_SEC_NONE（ls_bit64 无符号，>=0 恒真）
+
+module ld_layout;
+
+import mo_format;
+import mo_reader;
+import mo_symtab;
+import ls_platform;
+
+open const ls_bit64 LD_SEC_NONE = 0 - 1;   // 无输出节（用 == 比较，不用 >=）
+
+open bitGroup LdLayout {
+    ls_bit64 *sec_kind;      // 输出节 kind（SEC_TEXT 等）
+    ls_bit64 *sec_fileoff;   // 输出文件内偏移
+    ls_bit64 *sec_vmaddr;
+    ls_bit64 *sec_size;
+    ls_bit64 *sec_align;     // 2^align
+    ls_bit64 n_secs;
+
+    // 输入节 → 输出节映射
+    // 索引 = obj_idx * 8 + si（每 obj 最多 8 节）
+    ls_bit64 *in_to_sec;     // 输出节下标
+    ls_bit64 *in_sec_off;    // 在输出节内的偏移
+    ls_bit64 n_in_secs;
+
+    ls_bit64 text_fileoff;   // __TEXT 文件起点（=0）
+    ls_bit64 text_vmaddr;    // = 0x100000000
+    ls_bit64 text_size;      // 总 __TEXT 大小
+    ls_bit64 data_fileoff;
+    ls_bit64 data_vmaddr;
+    ls_bit64 data_size;
+    ls_bit64 linkedit_fileoff;
+    ls_bit64 linkedit_vmaddr;
+    ls_bit64 linkedit_size;
+
+    ls_bit64 entry_off;      // __TEXT 内 _start 偏移
+}
+
+ls_bit64 ld_load_at(ls_bit64 base, ls_bit64 i){
+    ls_bit64 cur = base;
+    ls_bit64 n = 0;
+    loop (; n < i ; ; ;) {
+        cur = cur + 8;
+        n = n + 1;
+    }
+    return ls_plat_loadu64(cur);
+}
+
+ls_bit64 ld_store_at(ls_bit64 base, ls_bit64 i, ls_bit64 v){
+    ls_bit64 cur = base;
+    ls_bit64 n = 0;
+    loop (; n < i ; ; ;) {
+        cur = cur + 8;
+        n = n + 1;
+    }
+    ls_plat_storeu64(cur, v);
+    return 0;
+}
+
+// 向上对齐（a 是 2 的幂）
+ls_bit64 ld_align_up(ls_bit64 v, ls_bit64 a){
+    or (a <= 1) { return v; };
+    return (v + a - 1) & (0 - a);
+}
+
+LdLayout *ld_new(){
+    LdLayout *l = mo_rd_grow_one(512);
+    l.n_secs = 0;
+    l.n_in_secs = 0;
+    l.text_fileoff = 0;
+    l.text_vmaddr = MO_TEXT_VMADDR;
+    l.text_size = 0;
+    l.data_fileoff = 0;
+    l.data_vmaddr = 0;
+    l.data_size = 0;
+    l.linkedit_fileoff = 0;
+    l.linkedit_vmaddr = 0;
+    l.linkedit_size = 0;
+    l.entry_off = 0;
+    // 5 个固定输出节：text / cstring / data / bss / proof
+    l.sec_kind    = mo_rd_grow_one(5 * 8);
+    l.sec_fileoff = mo_rd_grow_one(5 * 8);
+    l.sec_vmaddr  = mo_rd_grow_one(5 * 8);
+    l.sec_size    = mo_rd_grow_one(5 * 8);
+    l.sec_align   = mo_rd_grow_one(5 * 8);
+    // 输入映射：512 obj × 8 节上限
+    l.in_to_sec   = mo_rd_grow_one(4096 * 8);
+    l.in_sec_off  = mo_rd_grow_one(4096 * 8);
+    // 初始化 kind
+    ld_store_at(l.sec_kind, 0, SEC_TEXT);
+    ld_store_at(l.sec_kind, 1, SEC_CSTRING);
+    ld_store_at(l.sec_kind, 2, SEC_DATA);
+    ld_store_at(l.sec_kind, 3, SEC_BSS);
+    ld_store_at(l.sec_kind, 4, SEC_PROOF);
+    l.n_secs = 5;
+    return l;
+}
+
+// ------------------------------------------------------------
+// 主流程：给每节算 size / fileoff / vmaddr
+//   返回 1 成功
+// ------------------------------------------------------------
+ls_bit64 ld_build(LdLayout *l64, MoObjSoA *objs, SymSoA *syms){
+    LdLayout *l = l64;
+    // 1. 累加每节 size（先算 size 再排偏移）
+    ld_store_at(l.sec_size, 0, 0);
+    ld_store_at(l.sec_size, 1, 0);
+    ld_store_at(l.sec_size, 2, 0);
+    ld_store_at(l.sec_size, 3, 0);
+    ld_store_at(l.sec_size, 4, 0);
+    ld_store_at(l.sec_align, 0, 16);   // __text 16 对齐
+    ld_store_at(l.sec_align, 1, 1);    // __cstring
+    ld_store_at(l.sec_align, 2, 8);    // __data
+    ld_store_at(l.sec_align, 3, 8);    // __bss
+    ld_store_at(l.sec_align, 4, 1);    // __proof
+
+    ls_bit64 oi = 0;
+    loop (; oi < objs.n_objs ; ; ;) {
+        ls_bit64 n_sects = mo_load_at(objs.n_sects, oi);
+        ls_bit64 si = 0;
+        loop (; si < n_sects ; ; ;) {
+            ls_bit64 kind = mo_sect_field(objs, oi, si, 0);
+            ls_bit64 ssize = mo_sect_field(objs, oi, si, 3);
+            // 找输出节
+            ls_bit64 ti = ld_find_sec(l, kind);
+            or (ti != LD_SEC_NONE) {
+                // 输出节当前 size（要按对齐）
+                ls_bit64 cur_sz = ld_load_at(l.sec_size, ti);
+                ls_bit64 a = ld_load_at(l.sec_align, ti);
+                ls_bit64 off = ld_align_up(cur_sz, a);
+                ld_store_at(l.in_to_sec, oi * 8 + si, ti);
+                ld_store_at(l.in_sec_off, oi * 8 + si, off);
+                ld_store_at(l.sec_size, ti, off + ssize);
+            } or (1) {
+                ld_store_at(l.in_to_sec, oi * 8 + si, LD_SEC_NONE);
+            };
+            si = si + 1;
+        }
+        oi = oi + 1;
+    }
+
+    // 2. 排 __TEXT（含 text + cstring + proof）
+    // __TEXT 的 fileoff 从 0 开始（Mach-O header 在 __TEXT 内）
+    ls_bit64 cur = 0;
+
+    // header + load commands 预留区（后面 mo_writer 算）
+    // 保守：预留 4KB 给 header/cmds/symtab
+    cur = 0x1000;
+
+    // __text
+    ls_bit64 text_off = ld_align_up(cur, 16);
+    ls_store(l, 0, text_off, ld_load_at(l.sec_size, 0));
+    cur = text_off + ld_load_at(l.sec_size, 0);
+
+    // __cstring
+    ls_bit64 cstr_off = cur;   // 1 对齐
+    ls_store(l, 1, cstr_off, ld_load_at(l.sec_size, 1));
+    cur = cstr_off + ld_load_at(l.sec_size, 1);
+
+    // __proof
+    ls_bit64 proof_off = cur;
+    ls_store(l, 4, proof_off, ld_load_at(l.sec_size, 4));
+    cur = proof_off + ld_load_at(l.sec_size, 4);
+
+    l.text_size = cur;
+
+    // 3. __DATA（data + bss）
+    ls_bit64 data_base = ld_align_up(cur, MO_PAGE_SIZE);
+    ls_bit64 dcur = data_base;
+    ls_bit64 d_off = ld_align_up(dcur, 8);
+    ls_store(l, 2, d_off, ld_load_at(l.sec_size, 2));
+    dcur = d_off + ld_load_at(l.sec_size, 2);
+    ls_bit64 bss_off = ld_align_up(dcur, 8);
+    ls_store(l, 3, bss_off, ld_load_at(l.sec_size, 3));
+    dcur = bss_off + ld_load_at(l.sec_size, 3);
+    l.data_size = dcur - data_base;
+    l.data_fileoff = data_base;
+    l.data_vmaddr = MO_TEXT_VMADDR + data_base;
+
+    // __TEXT vmaddr = MO_TEXT_VMADDR（fileoff 0 映射到 0x100000000）
+    // 填每节 vmaddr
+    ls_bit64 tvm = MO_TEXT_VMADDR;
+    ls_bit64 *fv[] = l.sec_vmaddr;
+    fv[0] = tvm + ld_load_at(l.sec_fileoff, 0);
+    fv[1] = tvm + ld_load_at(l.sec_fileoff, 1);
+    fv[2] = l.data_vmaddr + (ld_load_at(l.sec_fileoff, 2) - data_base);
+    fv[3] = l.data_vmaddr + (ld_load_at(l.sec_fileoff, 3) - data_base);
+    fv[4] = tvm + ld_load_at(l.sec_fileoff, 4);
+
+    return 1;
+}
+
+// 找输出节下标
+ls_bit64 ld_find_sec(LdLayout *l, ls_bit64 kind){
+    ls_bit64 i = 0;
+    loop (; i < l.n_secs ; ; ;) {
+        ls_bit64 k = ld_load_at(l.sec_kind, i);
+        or (k == kind) { return i; };
+        i = i + 1;
+    }
+    return LD_SEC_NONE;
+}
+
+ls_bit64 ls_store(LdLayout *l, ls_bit64 si, ls_bit64 fileoff, ls_bit64 size){
+    ld_store_at(l.sec_fileoff, si, fileoff);
+    ld_store_at(l.sec_size,    si, size);
+    return 0;
+}
+
+// ------------------------------------------------------------
+// 给每个符号算最终 out_addr
+//   已定义符号：在输出节里的偏移 = in_sec_off + value
+// ------------------------------------------------------------
+ls_bit64 sym_assign_addrs(SymSoA *syms, MoObjSoA *objs, LdLayout *l){
+    ls_bit64 i = 0;
+    loop (; i < syms.n_syms ; ; ;) {
+        ls_bit64 kd = ls_plat_loadu64(syms.kind + i * 8);
+        or (kd == 1) {
+            ls_bit64 obj = ls_plat_loadu64(syms.obj_idx + i * 8);
+            ls_bit64 s_n = ls_plat_loadu64(syms.sect + i * 8);   // 1-based 节号
+
+            or (obj < objs.n_objs && s_n > 0) {
+                ls_bit64 si = s_n - 1;
+                // 该输入节映射到哪个输出节
+                ls_bit64 to_sec = mo_sect_field(objs, obj, si, 0);
+                ls_bit64 out_sec = ls_plat_loadu64(l.in_to_sec + (obj * 8 + si) * 8);
+                or (out_sec >= 0) {
+                    // 坑：value 是符号在输入节内的虚拟地址（含节 addr），
+                    //     必须减去节 addr 才是节内偏移；in_sec_off 是输出布局偏移
+                    ls_bit64 in_base = mo_sect_field(objs, obj, si, 2);   // 输入节 addr
+                    ls_bit64 sup_sva = ls_plat_loadu64(l.sec_vmaddr + out_sec * 8);
+                    ls_bit64 sup_io  = ls_plat_loadu64(l.in_sec_off + (obj * 8 + si) * 8);
+                    ls_bit64 sv = ls_plat_loadu64(syms.value + i * 8);
+                    ls_bit64 addr = sup_sva + sup_io + (sv - in_base);
+                    ls_plat_storeu64(syms.out_addr + i * 8, addr);
+                    // 记录输出节号（nlist 的 n_sect 要用，1-based）
+                    ls_plat_storeu64(syms.out_sec + i * 8, out_sec + 1);
+                };
+            };
+        };
+        i = i + 1;
+    }
+    return 0;
+}
