@@ -4,7 +4,7 @@ import ls_platform;
 extern ls_bit64 ls_print_int:(ls_bit64)v;
 extern ls_bit64 ls_print_str_fd:(ls_bit64)fd,p:(ls_bit64)p,n:(ls_bit64)n;
 
-open ls_bit64 say:(ls_bit64)s,n:(ls_bit64)n){ return ls_print_str_fd:2,p:s,n:n; }
+open ls_bit64 say:(ls_bit64)s,n:(ls_bit64)n{ return ls_print_str_fd:2,p:s,n:n; }
 
 ls_bit64 main:(ls_bit64)argc,argv:(ls_bit64)argv,envp:(ls_bit64)envp{
     say:"argc=",n:5;

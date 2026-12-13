@@ -2,12 +2,13 @@
 # LianShan_Linker 端到端测试
 # 用 main_ls_bin4 编 lslink + 测试对象，再用 lslink 链接成可执行，运行对比期望输出。
 #
-# 依赖：
+# 依赖（全部为本工程自有文件，不依赖任何外部工具链运行时）：
 #   ../main_ls_bin4                    连山语法编译器
 #   ../libs/libls_platform.lslib       平台库
 #   ../libs/libls_baselib.lslib        基础库
-#   ../../LianShan_GCC/runtime/*.o     GCC runtime（arena/print/... 库功能）
-#   ../../libs/start_lslink.o          自有启动入口（从栈读 argc/argv，不碰 GCC start.s）
+#   ../libs/runtime/*.o                自有 runtime 库（arena/print/...，从工具链产物快照而来）
+#   ../libs/start_lslink.s             产物二进制入口（LC_UNIXTHREAD，从栈读 argc/argv）
+#   ../libs/start_host.s               宿主 lslink_bin 入口（LC_MAIN，寄存器读 argc/argv）
 #   ./ls_platform.ls                   平台门面（编译期契约）
 #
 # 用法：bash run_e2e.sh
@@ -15,18 +16,22 @@ set -u
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
-G=/Users/zihua/Desktop/LianShan_GCC
 CC=$ROOT/main_ls_bin4
 LIBS="$ROOT/libs/libls_baselib.lslib $ROOT/libs/libls_platform.lslib"
+RTDIR=$ROOT/libs/runtime
 WORK=$(mktemp -d /tmp/lslink_e2e.XXXXXX)
-# 自有 _start（LC_UNIXTHREAD 下从栈读 argc/argv），替代 GCC runtime/start.o
-# 现场从源码编译，避免 *.o 入库；第一铁律：不用 GCC start.s
+# 自有启动入口（现场从源码编译，*.o 不入库；第一铁律：不碰外部 start.s）：
+#   start_lslink.o —— 产物二进制用（LC_UNIXTHREAD，从栈读 argc/argv）
+#   start_host.o   —— 宿主 lslink_bin 用（clang 链接，LC_MAIN，寄存器读 argc/argv）
 OWN_START=$WORK/start_lslink.o
+HOST_START=$WORK/start_host.o
 clang -c "$ROOT/libs/start_lslink.s" -o "$OWN_START" 2>/dev/null \
   || { echo "编译 start_lslink.s 失败"; exit 1; }
-RT=( $OWN_START $G/runtime/ctors_begin.o $G/runtime/print.o $G/runtime/string.o \
-     $G/runtime/arena.o $G/runtime/platform.o $G/runtime/file.o $G/runtime/args.o \
-     $G/runtime/mem.o $G/runtime/process.o $G/runtime/syscall.o $G/runtime/ctors_end.o )
+clang -c "$ROOT/libs/start_host.s" -o "$HOST_START" 2>/dev/null \
+  || { echo "编译 start_host.s 失败"; exit 1; }
+RT=( $OWN_START $RTDIR/ctors_begin.o $RTDIR/print.o $RTDIR/string.o \
+     $RTDIR/arena.o $RTDIR/platform.o $RTDIR/file.o $RTDIR/args.o \
+     $RTDIR/mem.o $RTDIR/process.o $RTDIR/syscall.o $RTDIR/ctors_end.o )
 
 cd "$HERE" || exit 1
 
@@ -45,8 +50,8 @@ done
 comp "$HERE/lslink.ls" "$WORK/lslink.o" || { echo "编译 lslink 失败"; exit 1; }
 clang -o "$WORK/lslink_bin" -nostartfiles -Wl,-e,_start -Wl,-stack_size,0x1000000 \
   -Wl,-ld_classic -Wl,-arch,x86_64 -Wl,-platform_version,macos,13.0,13.0 \
-  $G/runtime/ctors_begin.o "$WORK/lslink.o" $G/runtime/start.o $G/runtime/arena.o \
-  $G/runtime/ctors_end.o $LIBS -Wl,-rpath,"$ROOT/libs" 2>/dev/null \
+  $HOST_START $RTDIR/ctors_begin.o "$WORK/lslink.o" $RTDIR/arena.o \
+  $RTDIR/ctors_end.o $LIBS -Wl,-rpath,"$ROOT/libs" 2>/dev/null \
   || { echo "链接 lslink 失败"; exit 1; }
 
 # 清理拷入的中间 .ls（保持 tests/e2e 干净）—— 但 ls_platform.ls 门面要留到最后（gvar 也 import）
