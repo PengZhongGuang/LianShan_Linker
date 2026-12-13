@@ -18,6 +18,7 @@ import mo_symtab;
 import ld_layout;
 import mo_reloc;
 import mo_writer;
+import ld_main;
 import ls_platform;
 
 
@@ -71,11 +72,13 @@ open ls_bit64 lsld_api_version:(){
 }
 
 // ------------------------------------------------------------
-// 主入口
+// 主入口：对 ld_main.ls 的 lsld_main 做薄封装
 //   argv[0] = 程序名
-//   argv[1..n] = .o 路径
-//   "-o" <out> 可选（不给就只算长度不写文件）
-//   输出写到 ctx.out_ptr/out_len（arena 里），调用方负责落盘
+//   argv[1..n] = .o/.a 路径
+//   "-o" <out> 输出路径（必需）
+//   真正的链接流水线在 lsld_main（读对象→合并符号→查未定义→找 _start
+//   →布局→重定位→写可执行），本函数只做状态回填。
+//   返回 0 成功 / 1 失败，ctx 记录状态。
 // ------------------------------------------------------------
 open ls_bit64 lsld_api_run:(LdCtx *)ctx,argc:(ls_bit64)argc,argv:(ls_bit64)argv{
     or (argc < 2) {
@@ -85,10 +88,33 @@ open ls_bit64 lsld_api_run:(LdCtx *)ctx,argc:(ls_bit64)argc,argv:(ls_bit64)argv{
         return 1;
     };
 
+    // 统计输入数（非 flag 参数），便于回填 ctx
     ls_bit64 i = 1;
+    ls_bit64 n_in = 0;
     loop (; i < argc ; ; ;) {
-        // TODO L1: mo_read_obj(ctx, argv[i])
-        i = i + 1;
+        ls_bit64 arg = mo_rd_argv:argv,i:i;
+        or (arg == 0) { i = argc; };
+        or (arg != 0) {
+            ls_bit64 alen = mo_rd_strlen:arg;
+            or (alen > 0 && (ls_plat_load1:arg) != 45) {
+                n_in = n_in + 1;
+            };
+            i = i + 1;
+        };
     };
+    ctx.n_inputs = n_in;
+
+    // 转调完整链接流水线（内部会 arena_init、解析 argv、写文件到 -o）
+    ls_bit64 rc = lsld_main:argc,argv:argv,envp:0;
+    or (rc != 0) {
+        ctx.status = LD_API_ERR;
+        ctx.err_code = LD_ERR_LAYOUT;
+        ctx.err_ptr = "lsld:link failed";
+        return 1;
+    };
+
+    ctx.status = LD_API_OK;
+    ctx.err_code = LD_ERR_NONE;
+    ctx.err_ptr = 0;
     return 0;
 }
