@@ -11,18 +11,18 @@ module mo_reader;
 
 import mo_format;
 import ls_platform;
-extern ls_bit64 ls_open:(ls_bit64)p,f:(ls_bit64)f,m:(ls_bit64)m);
-extern ls_bit64 ls_read:(ls_bit64)fd,buf:(ls_bit64)buf,n:(ls_bit64)n);
-extern ls_bit64 ls_print_str_fd:(ls_bit64)fd,p:(ls_bit64)p,n:(ls_bit64)n);
-extern ls_bit64 ls_close:(ls_bit64)fd);
-extern ls_bit64 ls_print_str:(ls_bit64)p,n:(ls_bit64)n);
-extern ls_bit64 ls_emit_print_str:(ls_bit64)s);
-extern ls_bit64 ls_alloc:(ls_bit64)n);
-extern ls_bit64 ls_print_int:(ls_bit64)v);
-extern ls_bit64 ls_strlen:(ls_bit64)s);
-extern ls_bit64 ls_alloc_p:(ls_bit64)n);
-extern ls_bit64 ls_argv_at:(ls_bit64)argv,i:(ls_bit64)i);
-extern ls_bit64 ls_arena_init:(ls_bit64)n);
+extern ls_bit64 ls_open:(ls_bit64)p,f:(ls_bit64)f,m:(ls_bit64)m;
+extern ls_bit64 ls_read:(ls_bit64)fd,buf:(ls_bit64)buf,n:(ls_bit64)n;
+extern ls_bit64 ls_print_str_fd:(ls_bit64)fd,p:(ls_bit64)p,n:(ls_bit64)n;
+extern ls_bit64 ls_close:(ls_bit64)fd;
+extern ls_bit64 ls_print_str:(ls_bit64)p,n:(ls_bit64)n;
+extern ls_bit64 ls_emit_print_str:(ls_bit64)s;
+extern ls_bit64 ls_alloc:(ls_bit64)n;
+extern ls_bit64 ls_print_int:(ls_bit64)v;
+extern ls_bit64 ls_strlen:(ls_bit64)s;
+extern ls_bit64 ls_alloc_p:(ls_bit64)n;
+extern ls_bit64 ls_argv_at:(ls_bit64)argv,i:(ls_bit64)i;
+extern ls_bit64 ls_arena_init:(ls_bit64)n;
 
 // ------------------------------------------------------------
 // 输入对象池
@@ -47,7 +47,7 @@ open bitGroup MoObjSoA {
 // ------------------------------------------------------------
 // 指针步进（连山 arr[i] 会折叠 i 成 0，见 main.ls 自举坑）
 // ------------------------------------------------------------
-open ls_bit64 mo_load_at:(ls_bit64)base,i:(ls_bit64)i){
+open ls_bit64 mo_load_at:(ls_bit64)base,i:(ls_bit64)i{
     ls_bit64 cur = base;
     ls_bit64 n = 0;
     loop (; n < i ; ; ;) {
@@ -60,7 +60,7 @@ open ls_bit64 mo_load_at:(ls_bit64)base,i:(ls_bit64)i){
     return ls_plat_loadu64:cur;
 }
 
-open ls_bit64 mo_store_at:(ls_bit64)base,i:(ls_bit64)i,v:(ls_bit64)v){
+open ls_bit64 mo_store_at:(ls_bit64)base,i:(ls_bit64)i,v:(ls_bit64)v{
     ls_bit64 cur = base;
     ls_bit64 n = 0;
     loop (; n < i ; ; ;) {
@@ -72,13 +72,13 @@ open ls_bit64 mo_store_at:(ls_bit64)base,i:(ls_bit64)i,v:(ls_bit64)v){
 }
 
 // 读 16 位 / 32 位小端（Mach-O 全小端）
-open ls_bit64 mo_u16:(ls_bit64)base,off:(ls_bit64)off){
+open ls_bit64 mo_u16:(ls_bit64)base,off:(ls_bit64)off{
     ls_bit64 b0 = ls_plat_load1:(base + off);
     ls_bit64 b1 = ls_plat_load1:(base + off + 1);
     return b0 | (b1 << 8);
 }
 
-open ls_bit64 mo_u32:(ls_bit64)base,off:(ls_bit64)off){
+open ls_bit64 mo_u32:(ls_bit64)base,off:(ls_bit64)off{
     ls_bit64 b0 = ls_plat_load1:(base + off);
     ls_bit64 b1 = ls_plat_load1:(base + off + 1);
     ls_bit64 b2 = ls_plat_load1:(base + off + 2);
@@ -86,7 +86,7 @@ open ls_bit64 mo_u32:(ls_bit64)base,off:(ls_bit64)off){
     return b0 | (b1 << 8) | (b2 << 16) | (b3 << 24);
 }
 
-open ls_bit64 mo_u64:(ls_bit64)base,off:(ls_bit64)off){
+open ls_bit64 mo_u64:(ls_bit64)base,off:(ls_bit64)off{
     ls_bit64 lo = mo_u32:base,off:off;
     ls_bit64 hi = mo_u32:base,off:(off + 4);
     return lo | (hi << 32);
@@ -96,10 +96,10 @@ open ls_bit64 mo_u64:(ls_bit64)base,off:(ls_bit64)off){
 // 池扩容：新申请 + 老数据按 8 字节拷贝
 // （连山无 realloc 语义保证，这里显式新建 + 拷）
 // ------------------------------------------------------------
-open ls_bit64 mo_rd_grow_one:(ls_bit64)n){ return ls_alloc:n; }
+open ls_bit64 mo_rd_grow_one:(ls_bit64)n{ return ls_alloc:n; }
 
 // 读文件缓冲：按 16KB 对齐分配，减少 arena 碎片
-open ls_bit64 mo_alloc_file:(ls_bit64)fsz){
+open ls_bit64 mo_alloc_file:(ls_bit64)fsz{
     ls_bit64 need = fsz + 64;
     ls_bit64 sz = 16384;
     loop (; sz < need ; ; ;) {
@@ -110,7 +110,7 @@ open ls_bit64 mo_alloc_file:(ls_bit64)fsz){
 
 
 
-open ls_bit64 mo_rd_grow:(ls_bit64)oldp,oldbytes:(ls_bit64)oldbytes,newbytes:(ls_bit64)newbytes){
+open ls_bit64 mo_rd_grow:(ls_bit64)oldp,oldbytes:(ls_bit64)oldbytes,newbytes:(ls_bit64)newbytes{
     ls_bit64 nb = mo_rd_grow_one:newbytes;
     ls_bit64 i = 0;
     loop (; i < oldbytes ; ; ;) {
@@ -121,7 +121,7 @@ open ls_bit64 mo_rd_grow:(ls_bit64)oldp,oldbytes:(ls_bit64)oldbytes,newbytes:(ls
     return nb;
 }
 
-open ls_bit64 mo_ensure_obj_cap:(MoObjSoA *)objs){
+open ls_bit64 mo_ensure_obj_cap:(MoObjSoA *)objs{
     or (objs.n_objs < objs.cap_objs) { return 0; };
     ls_bit64 ncap = objs.cap_objs * 2;
     or (ncap == 0) { ncap = 8; };
@@ -143,7 +143,7 @@ open ls_bit64 mo_ensure_obj_cap:(MoObjSoA *)objs){
     return 0;
 }
 
-open MoObjSoA *mo_objs_new:(ls_bit64)init_cap){
+open MoObjSoA *mo_objs_new:(ls_bit64)init_cap{
     MoObjSoA *o = mo_rd_grow_one:512;
     o.n_objs = 0;
     o.cap_objs = 0;
@@ -166,7 +166,7 @@ open MoObjSoA *mo_objs_new:(ls_bit64)init_cap){
 // ------------------------------------------------------------
 // 节名 → kind（不依赖 \0，用固定 16 字节比较）
 // ------------------------------------------------------------
-open ls_bit64 mo_sect_kind:(ls_bit64)base,off:(ls_bit64)off){
+open ls_bit64 mo_sect_kind:(ls_bit64)base,off:(ls_bit64)off{
     // sectname 16 字节：__text / __cstring / __data / __bss / __proof
     // 注意：__data 与 __bss 前 4 字符区分不开时，需看第 5 个字符
     ls_bit64 c0 = ls_plat_load1:(base + off + 0);
@@ -189,7 +189,7 @@ open ls_bit64 mo_sect_kind:(ls_bit64)base,off:(ls_bit64)off){
     return SEC_UNKNOWN;
 }
 
-open ls_bit64 mo_seg_kind:(ls_bit64)base,off:(ls_bit64)off){
+open ls_bit64 mo_seg_kind:(ls_bit64)base,off:(ls_bit64)off{
     // segname 16 字节：__TEXT / __DATA / __LINKEDIT / __PAGEZERO
     ls_bit64 c2 = ls_plat_load1:(base + off + 2);
     ls_bit64 c3 = ls_plat_load1:(base + off + 3);
@@ -204,7 +204,7 @@ open ls_bit64 mo_seg_kind:(ls_bit64)base,off:(ls_bit64)off){
 // 读一个 .o
 //   返回 1 成功 / 0 失败
 // ------------------------------------------------------------
-open ls_bit64 mo_read_obj:(MoObjSoA *)objs,path_ptr:(ls_bit64)path_ptr,path_len:(ls_bit64)path_len){
+open ls_bit64 mo_read_obj:(MoObjSoA *)objs,path_ptr:(ls_bit64)path_ptr,path_len:(ls_bit64)path_len{
     mo_ensure_obj_cap:objs;
     ls_bit64 idx = objs.n_objs;
 
@@ -324,20 +324,20 @@ open ls_bit64 mo_read_obj:(MoObjSoA *)objs,path_ptr:(ls_bit64)path_ptr,path_len:
 // ------------------------------------------------------------
 // 读本 .o 第 si 节的字段（kind/off/addr/size/reloff/nreloc/align）
 // ------------------------------------------------------------
-open ls_bit64 mo_sect_field:(MoObjSoA *)objs,obj_idx:(ls_bit64)obj_idx,si:(ls_bit64)si,field:(ls_bit64)field){
+open ls_bit64 mo_sect_field:(MoObjSoA *)objs,obj_idx:(ls_bit64)obj_idx,si:(ls_bit64)si,field:(ls_bit64)field{
     ls_bit64 *sb1[] = objs.sect_blk;
     ls_bit64 base = sb1[obj_idx];
     return mo_load_at:base,i:(si * 8 + field);
 }
 
 // 打印转发（供其它模块使用；避免各模块重复 extern 触发返回类型歧义）
-open ls_bit64 mo_rd_print:(ls_bit64)p,n:(ls_bit64)n){ return ls_print_str:p,n:n; }
-open ls_bit64 mo_rd_print_cstr:(ls_bit64)s){ return ls_emit_print_str:s; }
-open ls_bit64 mo_rd_print_int:(ls_bit64)v){ return ls_print_int:v; }
-open ls_bit64 mo_rd_write:(ls_bit64)fd,buf:(ls_bit64)buf,n:(ls_bit64)n){ return ls_print_str_fd:fd,p:buf,n:n; }
-open ls_bit64 mo_rd_strlen:(ls_bit64)s){ return ls_strlen:s; }
-open ls_bit64 mo_rd_open:(ls_bit64)p,f:(ls_bit64)f,m:(ls_bit64)m){ return ls_open:p,f:f,m:m; }
-open ls_bit64 mo_rd_close:(ls_bit64)fd){ return ls_close:fd; }
-open ls_bit64 mo_rd_alloc_p:(ls_bit64)n){ return ls_alloc_p:n; }
-open ls_bit64 mo_rd_argv:(ls_bit64)a,i:(ls_bit64)i){ return ls_argv_at:a,i:i; }
-open ls_bit64 mo_rd_arena_init:(ls_bit64)n){ return ls_arena_init:n; }
+open ls_bit64 mo_rd_print:(ls_bit64)p,n:(ls_bit64)n{ return ls_print_str:p,n:n; }
+open ls_bit64 mo_rd_print_cstr:(ls_bit64)s{ return ls_emit_print_str:s; }
+open ls_bit64 mo_rd_print_int:(ls_bit64)v{ return ls_print_int:v; }
+open ls_bit64 mo_rd_write:(ls_bit64)fd,buf:(ls_bit64)buf,n:(ls_bit64)n{ return ls_print_str_fd:fd,p:buf,n:n; }
+open ls_bit64 mo_rd_strlen:(ls_bit64)s{ return ls_strlen:s; }
+open ls_bit64 mo_rd_open:(ls_bit64)p,f:(ls_bit64)f,m:(ls_bit64)m{ return ls_open:p,f:f,m:m; }
+open ls_bit64 mo_rd_close:(ls_bit64)fd{ return ls_close:fd; }
+open ls_bit64 mo_rd_alloc_p:(ls_bit64)n{ return ls_alloc_p:n; }
+open ls_bit64 mo_rd_argv:(ls_bit64)a,i:(ls_bit64)i{ return ls_argv_at:a,i:i; }
+open ls_bit64 mo_rd_arena_init:(ls_bit64)n{ return ls_arena_init:n; }

@@ -42,7 +42,7 @@ open bitGroup LdLayout {
     ls_bit64 entry_off;      // __TEXT 内 _start 偏移
 }
 
-open ls_bit64 ld_load_at:(ls_bit64)base,i:(ls_bit64)i){
+open ls_bit64 ld_load_at:(ls_bit64)base,i:(ls_bit64)i{
     ls_bit64 cur = base;
     ls_bit64 n = 0;
     loop (; n < i ; ; ;) {
@@ -52,7 +52,7 @@ open ls_bit64 ld_load_at:(ls_bit64)base,i:(ls_bit64)i){
     return ls_plat_loadu64:cur;
 }
 
-open ls_bit64 ld_store_at:(ls_bit64)base,i:(ls_bit64)i,v:(ls_bit64)v){
+open ls_bit64 ld_store_at:(ls_bit64)base,i:(ls_bit64)i,v:(ls_bit64)v{
     ls_bit64 cur = base;
     ls_bit64 n = 0;
     loop (; n < i ; ; ;) {
@@ -64,7 +64,7 @@ open ls_bit64 ld_store_at:(ls_bit64)base,i:(ls_bit64)i,v:(ls_bit64)v){
 }
 
 // 向上对齐（a 是 2 的幂）
-open ls_bit64 ld_align_up:(ls_bit64)v,a:(ls_bit64)a){
+open ls_bit64 ld_align_up:(ls_bit64)v,a:(ls_bit64)a{
     or (a <= 1) { return v; };
     return (v + a - 1) & (0 - a);
 }
@@ -106,7 +106,7 @@ open LdLayout *ld_new:(){
 // 主流程：给每节算 size / fileoff / vmaddr
 //   返回 1 成功
 // ------------------------------------------------------------
-open ls_bit64 ld_build:(LdLayout *)l64,objs:(MoObjSoA *)objs,syms:(SymSoA *)syms){
+open ls_bit64 ld_build:(LdLayout *)l64,objs:(MoObjSoA *)objs,syms:(SymSoA *)syms{
     LdLayout *l = l64;
     // 1. 累加每节 size（先算 size 再排偏移）
     ld_store_at:l.sec_size,i:0,v:0;
@@ -205,7 +205,7 @@ open ls_bit64 ld_build:(LdLayout *)l64,objs:(MoObjSoA *)objs,syms:(SymSoA *)syms
 }
 
 // 找输出节下标
-open ls_bit64 ld_find_sec:(LdLayout *)l,kind:(ls_bit64)kind){
+open ls_bit64 ld_find_sec:(LdLayout *)l,kind:(ls_bit64)kind{
     ls_bit64 i = 0;
     loop (; i < l.n_secs ; ; ;) {
         ls_bit64 k = ld_load_at:l.sec_kind,i:i;
@@ -215,7 +215,7 @@ open ls_bit64 ld_find_sec:(LdLayout *)l,kind:(ls_bit64)kind){
     return LD_SEC_NONE;
 }
 
-open ls_bit64 ls_store:(LdLayout *)l,si:(ls_bit64)si,fileoff:(ls_bit64)fileoff,size:(ls_bit64)size){
+open ls_bit64 ls_store:(LdLayout *)l,si:(ls_bit64)si,fileoff:(ls_bit64)fileoff,size:(ls_bit64)size{
     ld_store_at:l.sec_fileoff,i:si,v:fileoff;
     ld_store_at:l.sec_size,i:si,v:size;
     return 0;
@@ -225,7 +225,7 @@ open ls_bit64 ls_store:(LdLayout *)l,si:(ls_bit64)si,fileoff:(ls_bit64)fileoff,s
 // 给每个符号算最终 out_addr
 //   已定义符号：在输出节里的偏移 = in_sec_off + value
 // ------------------------------------------------------------
-open ls_bit64 sym_assign_addrs:(SymSoA *)syms,objs:(MoObjSoA *)objs,l:(LdLayout *)l){
+open ls_bit64 sym_assign_addrs:(SymSoA *)syms,objs:(MoObjSoA *)objs,l:(LdLayout *)l{
     ls_bit64 i = 0;
     loop (; i < syms.n_syms ; ; ;) {
         ls_bit64 kd = ls_plat_loadu64:(syms.kind + i * 8);

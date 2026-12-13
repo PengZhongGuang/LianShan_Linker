@@ -24,7 +24,7 @@ open bitGroup WkOut {
     ls_bit64 status;
 }
 
-open WkOut *wk_out_new:(ls_bit64)cap64){
+open WkOut *wk_out_new:(ls_bit64)cap64{
     ls_bit64 cap = cap64;
     WkOut *o = mo_rd_grow_one:32;
     o.ptr = mo_rd_grow_one:cap;
@@ -34,14 +34,14 @@ open WkOut *wk_out_new:(ls_bit64)cap64){
     return o;
 }
 
-open ls_bit64 wk_put1:(WkOut *)o,v64:(ls_bit64)v64){
+open ls_bit64 wk_put1:(WkOut *)o,v64:(ls_bit64)v64{
     ls_bit64 v = v64;
     ls_plat_store1:(o.ptr + o.len),v:(v & 255);
     o.len = o.len + 1;
     return 0;
 }
 
-open ls_bit64 wk_put4:(WkOut *)o,v64:(ls_bit64)v64){
+open ls_bit64 wk_put4:(WkOut *)o,v64:(ls_bit64)v64{
     ls_bit64 v = v64;
     wk_put1:o,v64:v;
     wk_put1:o,v64:(v >> 8);
@@ -50,7 +50,7 @@ open ls_bit64 wk_put4:(WkOut *)o,v64:(ls_bit64)v64){
     return 0;
 }
 
-open ls_bit64 wk_put8:(WkOut *)o,v64:(ls_bit64)v64){
+open ls_bit64 wk_put8:(WkOut *)o,v64:(ls_bit64)v64{
     // 坑：连续两次 wk_put4(o, ...) 时第二次会丢 o.len 更新（只写 6 字节）
     //     → 一次性写 8 字节
     ls_bit64 v = v64;
@@ -70,7 +70,7 @@ open ls_bit64 wk_put8:(WkOut *)o,v64:(ls_bit64)v64){
 
 // 写 16 字节定长名（不足补 0）
 //   坑：函数内反复读写 o.len 会被编译器缓存 → 用局部计数，最后一次性写回
-open ls_bit64 wk_put_name:(WkOut *)o,s64:(ls_bit64)s64,n64:(ls_bit64)n64){
+open ls_bit64 wk_put_name:(WkOut *)o,s64:(ls_bit64)s64,n64:(ls_bit64)n64{
     // 写 16 字节定长名：从 s 复制到遇到 \0 为止，其余补 0
     //   坑：字符串字面量在内存里是连续存放的，不能简单按 n 读完
     //       → 逐字节检查 \0，最多 16 字节
@@ -91,7 +91,7 @@ open ls_bit64 wk_put_name:(WkOut *)o,s64:(ls_bit64)s64,n64:(ls_bit64)n64){
 }
 
 // 写 Mach-O 64 头（占位阶段：直通单 .o）
-open ls_bit64 wk_put_header:(WkOut *)o,cputype64:(ls_bit64)cputype64,ncmds64:(ls_bit64)ncmds64){
+open ls_bit64 wk_put_header:(WkOut *)o,cputype64:(ls_bit64)cputype64,ncmds64:(ls_bit64)ncmds64{
     ls_bit64 magic = 0xFEEDFACF;
     ls_bit64 cputype = cputype64;
     ls_bit64 ncmds = ncmds64;
@@ -117,7 +117,7 @@ open const ls_bit64 WK_NCMDS = 7;   // PAGEZERO TEXT DATA LINKEDIT SYMTAB BUILDV
 
 // 载入命令区总大小
 //   MO_BUILDVER_CMD_SIZE(24) 不够：platform/minos/sdk/ntools 之后 otool 按 32 读
-open ls_bit64 wk_cmds_size:(ls_bit64)n_text_sects){
+open ls_bit64 wk_cmds_size:(ls_bit64)n_text_sects{
     ls_bit64 sz = 0;
     sz = sz + MO_SEGCMD64_SIZE;                        // __PAGEZERO
     sz = sz + MO_SEGCMD64_SIZE + n_text_sects * MO_SECT64_SIZE;   // __TEXT
@@ -146,7 +146,7 @@ open bitGroup WkSeg {
     ls_bit64 flags;
 }
 
-open ls_bit64 wk_seg_cmd:(WkOut *)o2,g:(WkSeg *)g){
+open ls_bit64 wk_seg_cmd:(WkOut *)o2,g:(WkSeg *)g{
     // ⚠ 编译器坑（2026-11-07 实测）：
     //   指针 + 大立即数偏移（如 bufptr+672）会被折叠成错地址；
     //   但 bufptr + 变量 + 小偏移 正常。
@@ -189,7 +189,7 @@ open ls_bit64 wk_seg_cmd:(WkOut *)o2,g:(WkSeg *)g){
     return 0;
 }
 
-open WkSeg *wk_seg_new:(ls_bit64)name){
+open WkSeg *wk_seg_new:(ls_bit64)name{
     WkSeg *g = mo_rd_grow_one:128;
     g.name = name;
     g.vmaddr = 0; g.vmsize = 0; g.fileoff = 0; g.filesize = 0;
@@ -201,17 +201,17 @@ open WkSeg *wk_seg_new:(ls_bit64)name){
 // 坑：拆成多个 setter（每个都传 g）会互相覆盖字段
 //     → 用一个 fill 函数一次填完，字段全部在函数内赋值
 // 坑：5 参就会丢参 → 拆成两个 3 参函数
-open ls_bit64 wk_seg_fill_vm:(WkSeg *)g,vmaddr:(ls_bit64)vmaddr,vmsize:(ls_bit64)vmsize){
+open ls_bit64 wk_seg_fill_vm:(WkSeg *)g,vmaddr:(ls_bit64)vmaddr,vmsize:(ls_bit64)vmsize{
     g.vmaddr = vmaddr;
     g.vmsize = vmsize;
     return 0;
 }
-open ls_bit64 wk_seg_fill_file:(WkSeg *)g,fileoff:(ls_bit64)fileoff,filesize:(ls_bit64)filesize){
+open ls_bit64 wk_seg_fill_file:(WkSeg *)g,fileoff:(ls_bit64)fileoff,filesize:(ls_bit64)filesize{
     g.fileoff = fileoff;
     g.filesize = filesize;
     return 0;
 }
-open ls_bit64 wk_seg_meta:(WkSeg *)g,maxprot:(ls_bit64)maxprot,initprot:(ls_bit64)initprot,nsects:(ls_bit64)nsects){
+open ls_bit64 wk_seg_meta:(WkSeg *)g,maxprot:(ls_bit64)maxprot,initprot:(ls_bit64)initprot,nsects:(ls_bit64)nsects{
     g.maxprot = maxprot;
     g.initprot = initprot;
     g.nsects = nsects;
@@ -222,18 +222,18 @@ open ls_bit64 wk_seg_meta:(WkSeg *)g,maxprot:(ls_bit64)maxprot,initprot:(ls_bit6
 
 // 写节头（80 字节）
 // ⚠ 参数上限 5 个 → 拆成 3 个小函数（名字 / 地址 / 尾部）
-open ls_bit64 wk_sect_names:(WkOut *)o,sectname:(ls_bit64)sectname,segname:(ls_bit64)segname){
+open ls_bit64 wk_sect_names:(WkOut *)o,sectname:(ls_bit64)sectname,segname:(ls_bit64)segname{
     wk_put_name:o,s64:sectname,n64:16;
     wk_put_name:o,s64:segname,n64:16;
     return 0;
 }
-open ls_bit64 wk_sect_addr:(WkOut *)o,addr:(ls_bit64)addr,size:(ls_bit64)size,offset:(ls_bit64)offset){
+open ls_bit64 wk_sect_addr:(WkOut *)o,addr:(ls_bit64)addr,size:(ls_bit64)size,offset:(ls_bit64)offset{
     wk_put8:o,v64:addr;
     wk_put8:o,v64:size;
     wk_put4:o,v64:offset;
     return 0;
 }
-open ls_bit64 wk_sect_tail:(WkOut *)o,align:(ls_bit64)align,flags:(ls_bit64)flags){
+open ls_bit64 wk_sect_tail:(WkOut *)o,align:(ls_bit64)align,flags:(ls_bit64)flags{
     wk_put4:o,v64:align;
     wk_put4:o,v64:0;      // reloff
     wk_put4:o,v64:0;      // nreloc
@@ -245,7 +245,7 @@ open ls_bit64 wk_sect_tail:(WkOut *)o,align:(ls_bit64)align,flags:(ls_bit64)flag
 }
 
 // 回填 32 位字段
-open ls_bit64 wk_patch4:(WkOut *)o,at64:(ls_bit64)at64,v64:(ls_bit64)v64){
+open ls_bit64 wk_patch4:(WkOut *)o,at64:(ls_bit64)at64,v64:(ls_bit64)v64{
     ls_bit64 at = at64;
     ls_bit64 v = v64;
     ls_plat_store1:(o.ptr + at + 0),v:(v & 255);
@@ -257,7 +257,7 @@ open ls_bit64 wk_patch4:(WkOut *)o,at64:(ls_bit64)at64,v64:(ls_bit64)v64){
 
 // 段名/节名常量（写在 .o 的字符串表，但这里直接用字面量拼接）
 // 注意：连山字符串字面量可直接当指针用，长度按需给
-open ls_bit64 wk_name_seg:(ls_bit64)i){
+open ls_bit64 wk_name_seg:(ls_bit64)i{
     // 0=__TEXT 1=__DATA 2=__LINKEDIT 3=__PAGEZERO
     or (i == 0) { return "__TEXT"; };
     or (i == 1) { return "__DATA"; };
@@ -266,7 +266,7 @@ open ls_bit64 wk_name_seg:(ls_bit64)i){
 }
 
 // 把一节的内容写进输出（从各 .o 拷）
-open ls_bit64 wk_copy_sect:(WkOut *)o64,objs:(MoObjSoA *)objs,l:(LdLayout *)l,out_si64:(ls_bit64)out_si64){
+open ls_bit64 wk_copy_sect:(WkOut *)o64,objs:(MoObjSoA *)objs,l:(LdLayout *)l,out_si64:(ls_bit64)out_si64{
     WkOut *o = o64;
     ls_bit64 out_si = out_si64;
     loop (ls_bit64 oi = 0; oi < objs.n_objs ; oi = oi + 1; ;) {
@@ -295,7 +295,7 @@ open ls_bit64 wk_copy_sect:(WkOut *)o64,objs:(MoObjSoA *)objs,l:(LdLayout *)l,ou
 }
 
 // 应用重定位补丁到输出缓冲
-open ls_bit64 wk_apply_patches:(WkOut *)o,rl:(RelPatch *)rl){
+open ls_bit64 wk_apply_patches:(WkOut *)o,rl:(RelPatch *)rl{
     ls_bit64 i = 0;
     loop (; i < rl.n ; ; ;) {
         ls_bit64 off = mo_load_at:rl.p_off,i:i;
@@ -311,7 +311,7 @@ open ls_bit64 wk_apply_patches:(WkOut *)o,rl:(RelPatch *)rl){
 }
 
 // 符号表字符串：逐字节写 + \0
-open ls_bit64 wk_put_cstr:(WkOut *)o,p64:(ls_bit64)p64,n64:(ls_bit64)n64){
+open ls_bit64 wk_put_cstr:(WkOut *)o,p64:(ls_bit64)p64,n64:(ls_bit64)n64{
     ls_bit64 p = p64;
     ls_bit64 n = n64;
     ls_bit64 i = 0;
@@ -326,7 +326,7 @@ open ls_bit64 wk_put_cstr:(WkOut *)o,p64:(ls_bit64)p64,n64:(ls_bit64)n64){
 
 // 一次写完整 16 字节 nlist_64（strx/type/sect/desc/value）
 //   坑：循环里多次 wk_put4/wk_put1 组合会丢 o.len 更新（每条只写 14 字节）
-open ls_bit64 wk_put_nlist:(WkOut *)o,strx:(ls_bit64)strx,ntype:(ls_bit64)ntype,nsect:(ls_bit64)nsect,nvalue:(ls_bit64)nvalue){
+open ls_bit64 wk_put_nlist:(WkOut *)o,strx:(ls_bit64)strx,ntype:(ls_bit64)ntype,nsect:(ls_bit64)nsect,nvalue:(ls_bit64)nvalue{
     ls_bit64 base = o.len;
     ls_bit64 p = o.ptr + base;
     ls_plat_store1:(p + 0),v:(strx & 255);
@@ -350,7 +350,7 @@ open ls_bit64 wk_put_nlist:(WkOut *)o,strx:(ls_bit64)strx,ntype:(ls_bit64)ntype,
 }
 
 // 写 symtab（nlist_64 数组）+ strtab，返回 symtab 起始偏移写在 out_symoff 指针里
-open ls_bit64 wk_write_symtab:(WkOut *)o,syms:(SymSoA *)syms,str_base_fileoff:(ls_bit64)str_base_fileoff){
+open ls_bit64 wk_write_symtab:(WkOut *)o,syms:(SymSoA *)syms,str_base_fileoff:(ls_bit64)str_base_fileoff{
     // 1. 先写 nlist 数组（占位），strtab 在它后面
     ls_bit64 nsyms = syms.n_syms;
     ls_bit64 nl_base = o.len;
@@ -384,7 +384,7 @@ open ls_bit64 wk_write_symtab:(WkOut *)o,syms:(SymSoA *)syms,str_base_fileoff:(l
 // 主写出函数
 //   返回 1 成功 / 0 失败
 // ============================================================
-open ls_bit64 mo_write_exec:(MoObjSoA *)objs,syms:(SymSoA *)syms,l:(LdLayout *)l,rl:(RelPatch *)rl,fd64:(ls_bit64)fd64){
+open ls_bit64 mo_write_exec:(MoObjSoA *)objs,syms:(SymSoA *)syms,l:(LdLayout *)l,rl:(RelPatch *)rl,fd64:(ls_bit64)fd64{
     ls_bit64 fd = fd64;
 
     // 输出节在 __TEXT 内的：text(0) cstring(1) proof(4)；__DATA 内的：data(2) bss(3)
@@ -641,7 +641,7 @@ open ls_bit64 mo_write_exec:(MoObjSoA *)objs,syms:(SymSoA *)syms,l:(LdLayout *)l
     return 1;
 }
 
-open ls_bit64 wk_patch8:(WkOut *)o64,at64:(ls_bit64)at64,v64:(ls_bit64)v64){
+open ls_bit64 wk_patch8:(WkOut *)o64,at64:(ls_bit64)at64,v64:(ls_bit64)v64{
     // 坑：变量位移量（v >> (k*8)）会算错 → 显式拆 8 个字节
     WkOut *o = o64;
     ls_bit64 at = at64;

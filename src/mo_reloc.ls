@@ -97,32 +97,32 @@ open ls_bit64 reloc_apply_one:(ls_bit64)loc,sym_addr:(ls_bit64)sym_addr,addend:(
 //   ⚠ 这是 Mach-O 规范里位域声明顺序经小端字节序后的实际落位，
 //     与文档里「从低位起」的直觉相反，已用 otool -rv 对拍验证。
 // ------------------------------------------------------------
-open ls_bit64 reloc_rtype:(ls_bit64)buf,off:(ls_bit64)off){
+open ls_bit64 reloc_rtype:(ls_bit64)buf,off:(ls_bit64)off{
     ls_bit64 w = mo_u32:buf,off:(off + 4);
     return (w >> 28) & 0xF;
 }
 
-open ls_bit64 reloc_rextern:(ls_bit64)buf,off:(ls_bit64)off){
+open ls_bit64 reloc_rextern:(ls_bit64)buf,off:(ls_bit64)off{
     ls_bit64 w = mo_u32:buf,off:(off + 4);
     return (w >> 27) & 1;
 }
 
-open ls_bit64 reloc_rlen:(ls_bit64)buf,off:(ls_bit64)off){
+open ls_bit64 reloc_rlen:(ls_bit64)buf,off:(ls_bit64)off{
     ls_bit64 w = mo_u32:buf,off:(off + 4);
     return (w >> 25) & 3;
 }
 
-open ls_bit64 reloc_rpcrel:(ls_bit64)buf,off:(ls_bit64)off){
+open ls_bit64 reloc_rpcrel:(ls_bit64)buf,off:(ls_bit64)off{
     ls_bit64 w = mo_u32:buf,off:(off + 4);
     return (w >> 24) & 1;
 }
 
-open ls_bit64 reloc_rsymnum:(ls_bit64)buf,off:(ls_bit64)off){
+open ls_bit64 reloc_rsymnum:(ls_bit64)buf,off:(ls_bit64)off{
     ls_bit64 w = mo_u32:buf,off:(off + 4);
     return w & 0xFFFFFF;
 }
 
-open ls_bit64 reloc_raddr:(ls_bit64)buf,off:(ls_bit64)off){
+open ls_bit64 reloc_raddr:(ls_bit64)buf,off:(ls_bit64)off{
     return mo_u32:buf,off:off;
 }
 
@@ -138,7 +138,7 @@ open bitGroup RelPatch {
     ls_bit64 cap;
 }
 
-open RelPatch *rel_new:(ls_bit64)cap64){
+open RelPatch *rel_new:(ls_bit64)cap64{
     ls_bit64 cap = cap64;
     RelPatch *r = mo_rd_grow_one:64;
     r.p_off = mo_rd_grow_one:(cap * 8);
@@ -149,7 +149,7 @@ open RelPatch *rel_new:(ls_bit64)cap64){
     return r;
 }
 
-open ls_bit64 rel_put:(RelPatch *)r,off:(ls_bit64)off,val:(ls_bit64)val,len:(ls_bit64)len){
+open ls_bit64 rel_put:(RelPatch *)r,off:(ls_bit64)off,val:(ls_bit64)val,len:(ls_bit64)len{
     or (r.n >= r.cap) { return 0; };
     mo_store_at:r.p_off,i:r.n,v:off;
     mo_store_at:r.p_val,i:r.n,v:val;
@@ -159,7 +159,7 @@ open ls_bit64 rel_put:(RelPatch *)r,off:(ls_bit64)off,val:(ls_bit64)val,len:(ls_
 }
 
 // 虚拟地址 → 输出文件偏移
-open ls_bit64 rel_vm2off:(LdLayout *)l,va:(ls_bit64)va){
+open ls_bit64 rel_vm2off:(LdLayout *)l,va:(ls_bit64)va{
     or (va >= l.data_vmaddr && l.data_size > 0) {
         return l.data_fileoff + (va - l.data_vmaddr);
     };
@@ -167,12 +167,14 @@ open ls_bit64 rel_vm2off:(LdLayout *)l,va:(ls_bit64)va){
 }
 
 // 在 .o 里按名字找符号的全局下标；失败返回 0 - 1
-open ls_bit64 rel_lookup:(MoObjSoA *)objs,syms:(SymSoA *)syms,oi:(ls_bit64)oi,sym_idx:(ls_bit64)sym_idx){
+open ls_bit64 rel_lookup:(MoObjSoA *)objs,syms:(SymSoA *)syms,oi:(ls_bit64)oi,sym_idx:(ls_bit64)sym_idx{
     ls_bit64 inbuf = mo_load_at:objs.bytes,i:oi;
     ls_bit64 in_symoff = mo_load_at:objs.symoff,i:oi;
     ls_bit64 in_stroff = mo_load_at:objs.stroff,i:oi;
     ls_bit64 n_off = in_symoff + sym_idx * MO_NLIST64_SIZE;
     ls_bit64 strx = mo_u32:inbuf,off:(n_off + 0);
+    ls_bit64 ntype = ls_plat_load1:(inbuf + n_off + 4);
+    ls_bit64 sym_ext = ntype & 1;
     ls_bit64 name_ptr = inbuf + in_stroff + strx;
     ls_bit64 name_len = 0;
     ls_bit64 c = ls_plat_load1:(name_ptr + name_len);
@@ -180,12 +182,12 @@ open ls_bit64 rel_lookup:(MoObjSoA *)objs,syms:(SymSoA *)syms,oi:(ls_bit64)oi,sy
         name_len = name_len + 1;
         c = ls_plat_load1:(name_ptr + name_len);
     };
-    return sym_find_defined:syms,name_ptr:name_ptr,name_len:name_len;
+    return sym_find_for_reloc:syms,name_ptr:name_ptr,name_len:name_len,oi:oi,is_ext:sym_ext;
 }
 
 // 应用某 .o 的某节的全部重定位（只算值，写进 RelPatch）
 //   返回 1 成功 / 0 失败
-open ls_bit64 reloc_apply_sect:(MoObjSoA *)objs,syms:(SymSoA *)syms,l:(LdLayout *)l,rl:(RelPatch *)rl,oi:(ls_bit64)oi,si:(ls_bit64)si){
+open ls_bit64 reloc_apply_sect:(MoObjSoA *)objs,syms:(SymSoA *)syms,l:(LdLayout *)l,rl:(RelPatch *)rl,oi:(ls_bit64)oi,si:(ls_bit64)si{
     ls_bit64 reloff = mo_sect_field:objs,obj_idx:oi,si:si,field:4;
     ls_bit64 nreloc = mo_sect_field:objs,obj_idx:oi,si:si,field:5;
     or (nreloc == 0) { return 1; };
@@ -281,7 +283,7 @@ open ls_bit64 reloc_apply_sect:(MoObjSoA *)objs,syms:(SymSoA *)syms,l:(LdLayout 
 }
 
 // 所有 obj 的所有节
-open ls_bit64 rel_plan_all:(MoObjSoA *)objs,syms:(SymSoA *)syms,l:(LdLayout *)l,rl:(RelPatch *)rl){
+open ls_bit64 rel_plan_all:(MoObjSoA *)objs,syms:(SymSoA *)syms,l:(LdLayout *)l,rl:(RelPatch *)rl{
     ls_bit64 oi = 0;
     loop (; oi < objs.n_objs ; ; ;) {
         ls_bit64 n_sects = mo_load_at:objs.n_sects,i:oi;

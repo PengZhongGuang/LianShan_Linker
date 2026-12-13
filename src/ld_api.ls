@@ -77,7 +77,7 @@ open ls_bit64 lsld_api_version:(){
 //   "-o" <out> 可选（不给就只算长度不写文件）
 //   输出写到 ctx.out_ptr/out_len（arena 里），调用方负责落盘
 // ------------------------------------------------------------
-open ls_bit64 lsld_api_run:(LdCtx *)ctx,argc:(ls_bit64)argc,argv:(ls_bit64)argv){
+open ls_bit64 lsld_api_run:(LdCtx *)ctx,argc:(ls_bit64)argc,argv:(ls_bit64)argv{
     or (argc < 2) {
         ctx.status = LD_API_ERR;
         ctx.err_code = LD_ERR_BAD_INPUT;

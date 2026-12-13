@@ -22,11 +22,12 @@ open bitGroup SymSoA {
     ls_bit64 *value;         // 节内偏移
     ls_bit64 *out_addr;      // 链接后虚拟地址
     ls_bit64 *out_sec;       // 输出节号（1-based，0=未定义）
+    ls_bit64 *out_ext;       // 1=外部符号(N_EXT) 0=本地符号
     ls_bit64 n_syms;
     ls_bit64 cap_syms;
 }
 
-open ls_bit64 ss_load_at:(ls_bit64)base,i:(ls_bit64)i){
+open ls_bit64 ss_load_at:(ls_bit64)base,i:(ls_bit64)i{
     ls_bit64 cur = base;
     ls_bit64 n = 0;
     loop (; n < i ; ; ;) {
@@ -36,7 +37,7 @@ open ls_bit64 ss_load_at:(ls_bit64)base,i:(ls_bit64)i){
     return ls_plat_loadu64:cur;
 }
 
-open ls_bit64 ss_store_at:(ls_bit64)base,i:(ls_bit64)i,v:(ls_bit64)v){
+open ls_bit64 ss_store_at:(ls_bit64)base,i:(ls_bit64)i,v:(ls_bit64)v{
     ls_bit64 cur = base;
     ls_bit64 n = 0;
     loop (; n < i ; ; ;) {
@@ -48,7 +49,7 @@ open ls_bit64 ss_store_at:(ls_bit64)base,i:(ls_bit64)i,v:(ls_bit64)v){
 }
 
 // 字符串比较（无 \0 依赖）
-open ls_bit64 mo_str_eq:(ls_bit64)ap,al:(ls_bit64)al,bp:(ls_bit64)bp,bl:(ls_bit64)bl){
+open ls_bit64 mo_str_eq:(ls_bit64)ap,al:(ls_bit64)al,bp:(ls_bit64)bp,bl:(ls_bit64)bl{
     or (al != bl) { return 0; };
     ls_bit64 i = 0;
     loop (; i < al ; ; ;) {
@@ -60,7 +61,7 @@ open ls_bit64 mo_str_eq:(ls_bit64)ap,al:(ls_bit64)al,bp:(ls_bit64)bp,bl:(ls_bit6
     return 1;
 }
 
-open ls_bit64 ss_ensure_cap:(SymSoA *)syms){
+open ls_bit64 ss_ensure_cap:(SymSoA *)syms{
     or (syms.n_syms < syms.cap_syms) { return 0; };
     ls_bit64 ncap = syms.cap_syms * 2;
     or (ncap == 0) { ncap = 32; };
@@ -74,6 +75,7 @@ open ls_bit64 ss_ensure_cap:(SymSoA *)syms){
     syms.value     = mo_rd_grow:syms.value,oldbytes:ob,newbytes:nb;
     syms.out_addr  = mo_rd_grow:syms.out_addr,oldbytes:ob,newbytes:nb;
     syms.out_sec   = mo_rd_grow:syms.out_sec,oldbytes:ob,newbytes:nb;
+    syms.out_ext   = mo_rd_grow:syms.out_ext,oldbytes:ob,newbytes:nb;
     syms.cap_syms = ncap;
     return 0;
 }
@@ -90,12 +92,13 @@ open SymSoA *sym_new:(){
     s.value = 0;
     s.out_addr = 0;
     s.out_sec = 0;
+    s.out_ext = 0;
     ss_ensure_cap:s;
     return s;
 }
 
 // 插入一个符号，返回索引
-open ls_bit64 sym_insert:(SymSoA *)syms,name_ptr:(ls_bit64)name_ptr,name_len:(ls_bit64)name_len,kind:(ls_bit64)kind,obj_idx:(ls_bit64)obj_idx){
+open ls_bit64 sym_insert:(SymSoA *)syms,name_ptr:(ls_bit64)name_ptr,name_len:(ls_bit64)name_len,kind:(ls_bit64)kind,obj_idx:(ls_bit64)obj_idx{
     ss_ensure_cap:syms;
     ls_bit64 idx = syms.n_syms;
     ls_bit64 *np[] = syms.name_ptr;  np[idx] = name_ptr;
@@ -110,7 +113,7 @@ open ls_bit64 sym_insert:(SymSoA *)syms,name_ptr:(ls_bit64)name_ptr,name_len:(ls
 }
 
 // 查已有 global 定义（kind==1）
-open ls_bit64 sym_find_defined:(SymSoA *)syms,name_ptr:(ls_bit64)name_ptr,name_len:(ls_bit64)name_len){
+open ls_bit64 sym_find_defined:(SymSoA *)syms,name_ptr:(ls_bit64)name_ptr,name_len:(ls_bit64)name_len{
     ls_bit64 i = 0;
     loop (; i < syms.n_syms ; ; ;) {
         ls_bit64 kd = ls_plat_loadu64:(syms.kind + i * 8);
@@ -128,11 +131,58 @@ open ls_bit64 sym_find_defined:(SymSoA *)syms,name_ptr:(ls_bit64)name_ptr,name_l
     return 0 - 1;
 }
 
+// 找已定义的「全局」符号（kind==1 且 out_ext==1），按名字。本地符号不参与。
+open ls_bit64 sym_find_global_def:(SymSoA *)syms,name_ptr:(ls_bit64)name_ptr,name_len:(ls_bit64)name_len){
+    ls_bit64 i = 0;
+    loop (; i < syms.n_syms ; ; ;) {
+        ls_bit64 kd = ls_plat_loadu64:(syms.kind + i * 8);
+        ls_bit64 ex = ls_plat_loadu64:(syms.out_ext + i * 8);
+        or (kd == 1 && ex == 1) {
+            ls_bit64 nl = ls_plat_loadu64:(syms.name_len + i * 8);
+            or (nl == name_len) {
+                ls_bit64 np = ls_plat_loadu64:(syms.name_ptr + i * 8);
+                or ((mo_str_eq:np,al:name_len,bp:name_ptr,bl:name_len) == 1) {
+                    return i;
+                };
+            };
+        };
+        i = i + 1;
+    };
+    return 0 - 1;
+}
+
+// 找符号：本地符号按 (名字) + obj_idx 精确匹配；外部符号按名字匹配。
+// 返回 syms 下标；找不到返回 (0-1)。
+open ls_bit64 sym_find_for_reloc:(SymSoA *)syms,name_ptr:(ls_bit64)name_ptr,name_len:(ls_bit64)name_len,oi:(ls_bit64)oi,is_ext:(ls_bit64)is_ext){
+    ls_bit64 i = 0;
+    loop (; i < syms.n_syms ; ; ;) {
+        ls_bit64 ex = ls_plat_loadu64:(syms.out_ext + i * 8);
+        ls_bit64 kd = ls_plat_loadu64:(syms.kind + i * 8);
+        or (kd == 1) {
+            ls_bit64 objm = ls_plat_loadu64:(syms.obj_idx + i * 8);
+            // 外部符号：任意 obj 匹配；本地符号：必须 obj_idx 相同
+            or (is_ext == 1 || objm == oi) {
+                or (ex == is_ext) {
+                    ls_bit64 nl = ls_plat_loadu64:(syms.name_len + i * 8);
+                    or (nl == name_len) {
+                        ls_bit64 np = ls_plat_loadu64:(syms.name_ptr + i * 8);
+                        or ((mo_str_eq:np,al:name_len,bp:name_ptr,bl:name_len) == 1) {
+                            return i;
+                        };
+                    };
+                };
+            };
+        };
+        i = i + 1;
+    };
+    return 0 - 1;
+}
+
 // ------------------------------------------------------------
 // 合并所有 .o 的符号
 //   返回 1 成功 / 0 有冲突
 // ------------------------------------------------------------
-open ls_bit64 sym_merge_all:(MoObjSoA *)objs,syms:(SymSoA *)syms){
+open ls_bit64 sym_merge_all:(MoObjSoA *)objs,syms:(SymSoA *)syms{
     ls_bit64 oi = 0;
     loop (; oi < objs.n_objs ; ; ;) {
         ls_bit64 *bp[] = objs.bytes;
@@ -166,9 +216,10 @@ open ls_bit64 sym_merge_all:(MoObjSoA *)objs,syms:(SymSoA *)syms){
             or (name_len > 0) {
                 ls_bit64 nt = ntype & 0x0E;
                 or (nt == 0x0E) {
-                    kind = 1;                       // N_SECT（含 local）：已定义，按名字合并
-                    or ((sym_find_defined:syms,name_ptr:name_ptr,name_len:name_len) != (0 - 1)) {
-                        or ((ntype & 1) != 0) {
+                    kind = 1;                       // N_SECT：已定义
+                    or ((ntype & 1) != 0) {
+                        // 全局定义：按名字去重（真重复才报错）
+                        or ((sym_find_global_def:syms,name_ptr:name_ptr,name_len:name_len) != (0 - 1)) {
                             mo_rd_print_cstr:"lsld: duplicate symbol: ";
                             mo_rd_print:name_ptr,n:name_len;
                             mo_rd_print_cstr:"\n";
@@ -181,6 +232,8 @@ open ls_bit64 sym_merge_all:(MoObjSoA *)objs,syms:(SymSoA *)syms){
                 ls_bit64 idx2 = syms.n_syms - 1;
                 mo_store_at:syms.sect,i:idx2,v:nsect;
                 mo_store_at:syms.value,i:idx2,v:nval;
+                // 记录是否外部符号（N_EXT bit0），reloc 查表用
+                mo_store_at:syms.out_ext,i:idx2,v:(ntype & 1);
             };
             si = si + 1;
         };
@@ -190,7 +243,7 @@ open ls_bit64 sym_merge_all:(MoObjSoA *)objs,syms:(SymSoA *)syms){
 }
 
 // 检查未定义符号是否都有定义（_start 等 runtime 符号必须齐）
-open ls_bit64 sym_check_undef:(SymSoA *)syms){
+open ls_bit64 sym_check_undef:(SymSoA *)syms{
     ls_bit64 n_weak = 0;
     ls_bit64 i = 0;
     loop (; i < syms.n_syms ; ; ;) {

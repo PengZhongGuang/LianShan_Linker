@@ -35,7 +35,7 @@ open LdOptions *ld_opts_new:(){
 }
 
 // 解析：lsld in1.o in2.o ... -o out [-v]
-open ls_bit64 ld_is_flag:(ls_bit64)arg,alen:(ls_bit64)alen,ch:(ls_bit64)ch){
+open ls_bit64 ld_is_flag:(ls_bit64)arg,alen:(ls_bit64)alen,ch:(ls_bit64)ch{
     ls_bit64 r = 0;
     or (alen == 2) {
         ls_bit64 c0 = ls_plat_load1:arg;
@@ -45,13 +45,13 @@ open ls_bit64 ld_is_flag:(ls_bit64)arg,alen:(ls_bit64)alen,ch:(ls_bit64)ch){
     return r;
 }
 
-open ls_bit64 ld_add_input:(LdOptions *)o,arg:(ls_bit64)arg){
+open ls_bit64 ld_add_input:(LdOptions *)o,arg:(ls_bit64)arg{
     ls_plat_storeu64:(o.inputs + o.n_inputs * 8),v:arg;
     o.n_inputs = o.n_inputs + 1;
     return 0;
 }
 
-open ls_bit64 ld_parse_body:(ls_bit64)o0,argc:(ls_bit64)argc,argv:(ls_bit64)argv,i0:(ls_bit64)i0){
+open ls_bit64 ld_parse_body:(ls_bit64)o0,argc:(ls_bit64)argc,argv:(ls_bit64)argv,i0:(ls_bit64)i0{
     // ⚠ 编译器 bug（2026-11-07）：结构体指针**形参**会被当成符号地址
     //    （生成 `movq $_mo_load_at, %rax`）→ 形参一律用 ls_bit64 收地址
     ls_bit64 opt = o0;
@@ -93,7 +93,7 @@ open ls_bit64 ld_parse_body:(ls_bit64)o0,argc:(ls_bit64)argc,argv:(ls_bit64)argv
 // ------------------------------------------------------------
 // 主入口
 // ------------------------------------------------------------
-open ls_bit64 lsld_main:(ls_bit64)argc,argv:(ls_bit64)argv,envp:(ls_bit64)envp){
+open ls_bit64 lsld_main:(ls_bit64)argc,argv:(ls_bit64)argv,envp:(ls_bit64)envp{
     mo_rd_arena_init:268435456;
 
     LdOptions *opt = ld_opts_new:;
@@ -196,6 +196,6 @@ open ls_bit64 lsld_main:(ls_bit64)argc,argv:(ls_bit64)argv,envp:(ls_bit64)envp){
 // ============================================================
 // 连山编译器 main 的约定：入口符号 _ls_main
 // ============================================================
-open ls_bit64 ld_entry:(ls_bit64)argc,argv:(ls_bit64)argv,envp:(ls_bit64)envp){
+open ls_bit64 ld_entry:(ls_bit64)argc,argv:(ls_bit64)argv,envp:(ls_bit64)envp{
     return lsld_main:argc,argv:argv,envp:envp;
 }
