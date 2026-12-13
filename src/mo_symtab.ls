@@ -215,25 +215,27 @@ open ls_bit64 sym_merge_all:(MoObjSoA *)objs,syms:(SymSoA *)syms{
             // 跳过空名
             or (name_len > 0) {
                 ls_bit64 nt = ntype & 0x0E;
+                ls_bit64 skip = 0;
                 or (nt == 0x0E) {
                     kind = 1;                       // N_SECT：已定义
                     or ((ntype & 1) != 0) {
-                        // 全局定义：按名字去重（真重复才报错）
+                        // 全局定义：按名字去重。
+                        //   连山 import 会把函数实体复制进每个 .o → 同名全局必然重复。
+                        //   策略：保留第一个，后续同名的直接跳过（不报错，因同名同义）。
                         or ((sym_find_global_def:syms,name_ptr:name_ptr,name_len:name_len) != (0 - 1)) {
-                            mo_rd_print_cstr:"lsld: duplicate symbol: ";
-                            mo_rd_print:name_ptr,n:name_len;
-                            mo_rd_print_cstr:"\n";
-                            return 0;
+                            skip = 1;
                         };
                     };
                 };
                 or (nt == 0x00 && (ntype & 1) != 0) { kind = 0; };  // N_UNDF|N_EXT
-                sym_insert:syms,name_ptr:name_ptr,name_len:name_len,kind:kind,obj_idx:oi;
-                ls_bit64 idx2 = syms.n_syms - 1;
-                mo_store_at:syms.sect,i:idx2,v:nsect;
-                mo_store_at:syms.value,i:idx2,v:nval;
-                // 记录是否外部符号（N_EXT bit0），reloc 查表用
-                mo_store_at:syms.out_ext,i:idx2,v:(ntype & 1);
+                or (skip == 0) {
+                    sym_insert:syms,name_ptr:name_ptr,name_len:name_len,kind:kind,obj_idx:oi;
+                    ls_bit64 idx2 = syms.n_syms - 1;
+                    mo_store_at:syms.sect,i:idx2,v:nsect;
+                    mo_store_at:syms.value,i:idx2,v:nval;
+                    // 记录是否外部符号（N_EXT bit0），reloc 查表用
+                    mo_store_at:syms.out_ext,i:idx2,v:(ntype & 1);
+                };
             };
             si = si + 1;
         };
