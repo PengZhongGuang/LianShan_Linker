@@ -26,60 +26,60 @@ open bitGroup SymSoA {
     ls_bit64 cap_syms;
 }
 
-ls_bit64 ss_load_at(ls_bit64 base, ls_bit64 i){
+open ls_bit64 ss_load_at:(ls_bit64)base,i:(ls_bit64)i){
     ls_bit64 cur = base;
     ls_bit64 n = 0;
     loop (; n < i ; ; ;) {
         cur = cur + 8;
         n = n + 1;
-    }
-    return ls_plat_loadu64(cur);
+    };
+    return ls_plat_loadu64:cur;
 }
 
-ls_bit64 ss_store_at(ls_bit64 base, ls_bit64 i, ls_bit64 v){
+open ls_bit64 ss_store_at:(ls_bit64)base,i:(ls_bit64)i,v:(ls_bit64)v){
     ls_bit64 cur = base;
     ls_bit64 n = 0;
     loop (; n < i ; ; ;) {
         cur = cur + 8;
         n = n + 1;
-    }
-    ls_plat_storeu64(cur, v);
+    };
+    ls_plat_storeu64:cur,v:v;
     return 0;
 }
 
 // 字符串比较（无 \0 依赖）
-ls_bit64 mo_str_eq(ls_bit64 ap, ls_bit64 al, ls_bit64 bp, ls_bit64 bl){
+open ls_bit64 mo_str_eq:(ls_bit64)ap,al:(ls_bit64)al,bp:(ls_bit64)bp,bl:(ls_bit64)bl){
     or (al != bl) { return 0; };
     ls_bit64 i = 0;
     loop (; i < al ; ; ;) {
-        ls_bit64 a = ls_plat_load1(ap + i);
-        ls_bit64 b = ls_plat_load1(bp + i);
+        ls_bit64 a = ls_plat_load1:(ap + i);
+        ls_bit64 b = ls_plat_load1:(bp + i);
         or (a != b) { return 0; };
         i = i + 1;
-    }
+    };
     return 1;
 }
 
-ls_bit64 ss_ensure_cap(SymSoA *syms){
+open ls_bit64 ss_ensure_cap:(SymSoA *)syms){
     or (syms.n_syms < syms.cap_syms) { return 0; };
     ls_bit64 ncap = syms.cap_syms * 2;
     or (ncap == 0) { ncap = 32; };
     ls_bit64 ob = syms.cap_syms * 8;
     ls_bit64 nb = ncap * 8;
-    syms.name_ptr  = mo_rd_grow(syms.name_ptr,  ob, nb);
-    syms.name_len  = mo_rd_grow(syms.name_len,  ob, nb);
-    syms.kind      = mo_rd_grow(syms.kind,      ob, nb);
-    syms.obj_idx   = mo_rd_grow(syms.obj_idx,   ob, nb);
-    syms.sect      = mo_rd_grow(syms.sect,      ob, nb);
-    syms.value     = mo_rd_grow(syms.value,     ob, nb);
-    syms.out_addr  = mo_rd_grow(syms.out_addr,  ob, nb);
-    syms.out_sec   = mo_rd_grow(syms.out_sec,   ob, nb);
+    syms.name_ptr  = mo_rd_grow:syms.name_ptr,oldbytes:ob,newbytes:nb;
+    syms.name_len  = mo_rd_grow:syms.name_len,oldbytes:ob,newbytes:nb;
+    syms.kind      = mo_rd_grow:syms.kind,oldbytes:ob,newbytes:nb;
+    syms.obj_idx   = mo_rd_grow:syms.obj_idx,oldbytes:ob,newbytes:nb;
+    syms.sect      = mo_rd_grow:syms.sect,oldbytes:ob,newbytes:nb;
+    syms.value     = mo_rd_grow:syms.value,oldbytes:ob,newbytes:nb;
+    syms.out_addr  = mo_rd_grow:syms.out_addr,oldbytes:ob,newbytes:nb;
+    syms.out_sec   = mo_rd_grow:syms.out_sec,oldbytes:ob,newbytes:nb;
     syms.cap_syms = ncap;
     return 0;
 }
 
-SymSoA *sym_new(){
-    SymSoA *s = mo_rd_grow_one(512);
+open SymSoA *sym_new:(){
+    SymSoA *s = mo_rd_grow_one:512;
     s.n_syms = 0;
     s.cap_syms = 0;
     s.name_ptr = 0;
@@ -90,14 +90,13 @@ SymSoA *sym_new(){
     s.value = 0;
     s.out_addr = 0;
     s.out_sec = 0;
-    ss_ensure_cap(s);
+    ss_ensure_cap:s;
     return s;
 }
 
 // 插入一个符号，返回索引
-ls_bit64 sym_insert(SymSoA *syms, ls_bit64 name_ptr, ls_bit64 name_len,
-                    ls_bit64 kind, ls_bit64 obj_idx){
-    ss_ensure_cap(syms);
+open ls_bit64 sym_insert:(SymSoA *)syms,name_ptr:(ls_bit64)name_ptr,name_len:(ls_bit64)name_len,kind:(ls_bit64)kind,obj_idx:(ls_bit64)obj_idx){
+    ss_ensure_cap:syms;
     ls_bit64 idx = syms.n_syms;
     ls_bit64 *np[] = syms.name_ptr;  np[idx] = name_ptr;
     ls_bit64 *nl[] = syms.name_len;  nl[idx] = name_len;
@@ -111,21 +110,21 @@ ls_bit64 sym_insert(SymSoA *syms, ls_bit64 name_ptr, ls_bit64 name_len,
 }
 
 // 查已有 global 定义（kind==1）
-ls_bit64 sym_find_defined(SymSoA *syms, ls_bit64 name_ptr, ls_bit64 name_len){
+open ls_bit64 sym_find_defined:(SymSoA *)syms,name_ptr:(ls_bit64)name_ptr,name_len:(ls_bit64)name_len){
     ls_bit64 i = 0;
     loop (; i < syms.n_syms ; ; ;) {
-        ls_bit64 kd = ls_plat_loadu64(syms.kind + i * 8);
+        ls_bit64 kd = ls_plat_loadu64:(syms.kind + i * 8);
         or (kd == 1) {
-            ls_bit64 nl = ls_plat_loadu64(syms.name_len + i * 8);
+            ls_bit64 nl = ls_plat_loadu64:(syms.name_len + i * 8);
             or (nl == name_len) {
-                ls_bit64 np = ls_plat_loadu64(syms.name_ptr + i * 8);
-                or (mo_str_eq(np, name_len, name_ptr, name_len) == 1) {
+                ls_bit64 np = ls_plat_loadu64:(syms.name_ptr + i * 8);
+                or ((mo_str_eq:np,al:name_len,bp:name_ptr,bl:name_len) == 1) {
                     return i;
                 };
             };
         };
         i = i + 1;
-    }
+    };
     return 0 - 1;
 }
 
@@ -133,7 +132,7 @@ ls_bit64 sym_find_defined(SymSoA *syms, ls_bit64 name_ptr, ls_bit64 name_len){
 // 合并所有 .o 的符号
 //   返回 1 成功 / 0 有冲突
 // ------------------------------------------------------------
-ls_bit64 sym_merge_all(MoObjSoA *objs, SymSoA *syms){
+open ls_bit64 sym_merge_all:(MoObjSoA *)objs,syms:(SymSoA *)syms){
     ls_bit64 oi = 0;
     loop (; oi < objs.n_objs ; ; ;) {
         ls_bit64 *bp[] = objs.bytes;
@@ -149,77 +148,80 @@ ls_bit64 sym_merge_all(MoObjSoA *objs, SymSoA *syms){
         loop (; si < nsyms ; ; ;) {
             ls_bit64 kind = 2;   // 0=undef 1=global defined 2=其他（忽略）
             ls_bit64 n_off = symoff + si * MO_NLIST64_SIZE;
-            ls_bit64 strx  = mo_u32(buf, n_off + 0);
-            ls_bit64 ntype = ls_plat_load1(buf + n_off + 4);
-            ls_bit64 nsect = ls_plat_load1(buf + n_off + 5);
-            ls_bit64 nval  = mo_u64(buf, n_off + 8);
+            ls_bit64 strx  = (mo_u32:buf,off:n_off) + 0;
+            ls_bit64 ntype = ls_plat_load1:(buf + n_off + 4);
+            ls_bit64 nsect = ls_plat_load1:(buf + n_off + 5);
+            ls_bit64 nval  = (mo_u64:buf,off:n_off) + 8;
 
             // 名字（\0 结尾，但要从 strtab 数长度）
             ls_bit64 name_ptr = buf + stroff + strx;
             ls_bit64 name_len = 0;
-            ls_bit64 c = ls_plat_load1(name_ptr + name_len);
+            ls_bit64 c = ls_plat_load1:(name_ptr + name_len);
             loop (; c != 0 ; ; ;) {
                 name_len = name_len + 1;
-                c = ls_plat_load1(name_ptr + name_len);
-            }
+                c = ls_plat_load1:(name_ptr + name_len);
+            };
 
             // 跳过空名
             or (name_len > 0) {
                 ls_bit64 nt = ntype & 0x0E;
                 or (nt == 0x0E) {
                     kind = 1;                       // N_SECT（含 local）：已定义，按名字合并
-                    or (sym_find_defined(syms, name_ptr, name_len) != (0 - 1)) {
+                    or ((sym_find_defined:syms,name_ptr:name_ptr,name_len:name_len) != (0 - 1)) {
                         or ((ntype & 1) != 0) {
-                            mo_rd_print_cstr("lsld: duplicate symbol: ");
-                            mo_rd_print(name_ptr, name_len);
-                            mo_rd_print_cstr("\n");
+                            mo_rd_print_cstr:"lsld: duplicate symbol: ";
+                            mo_rd_print:name_ptr,n:name_len;
+                            mo_rd_print_cstr:"\n";
                             return 0;
                         };
                     };
                 };
                 or (nt == 0x00 && (ntype & 1) != 0) { kind = 0; };  // N_UNDF|N_EXT
-                sym_insert(syms, name_ptr, name_len, kind, oi);
+                sym_insert:syms,name_ptr:name_ptr,name_len:name_len,kind:kind,obj_idx:oi;
                 ls_bit64 idx2 = syms.n_syms - 1;
-                mo_store_at(syms.sect,  idx2, nsect);
-                mo_store_at(syms.value, idx2, nval);
+                mo_store_at:syms.sect,i:idx2,v:nsect;
+                mo_store_at:syms.value,i:idx2,v:nval;
             };
             si = si + 1;
-        }
+        };
         oi = oi + 1;
-    }
+    };
     return 1;
 }
 
 // 检查未定义符号是否都有定义（_start 等 runtime 符号必须齐）
-ls_bit64 sym_check_undef(SymSoA *syms){
+open ls_bit64 sym_check_undef:(SymSoA *)syms){
     ls_bit64 n_weak = 0;
     ls_bit64 i = 0;
     loop (; i < syms.n_syms ; ; ;) {
-        ls_bit64 kind = mo_load_at(syms.kind, i);
+        ls_bit64 kind = mo_load_at:syms.kind,i:i;
         or (kind == 0) {
-            ls_bit64 nptr = mo_load_at(syms.name_ptr, i);
-            ls_bit64 nlen = mo_load_at(syms.name_len, i);
-            ls_bit64 def = sym_find_defined(syms, nptr, nlen);
+            ls_bit64 nptr = mo_load_at:syms.name_ptr,i:i;
+            ls_bit64 nlen = mo_load_at:syms.name_len,i:i;
+            ls_bit64 def = sym_find_defined:syms,name_ptr:nptr,name_len:nlen;
             or (def == (0 - 1)) {
                 // 弱引用：runtime 对 libSystem 的引用（_execve/_fork/_waitpid/_exit）
                 // 无 dyld 环境下解析为 0（调用即崩，但不阻塞链接）
-                mo_store_at(syms.kind, i, 3);          // 3 = weak-undef
-                mo_store_at(syms.out_addr, i, 0);
+                mo_store_at:syms.kind,i:i,v:3;          // 3 = weak-undef
+                mo_store_at:syms.out_addr,i:i,v:0;
                 n_weak = n_weak + 1;
             };
             or (def != (0 - 1)) {
-                mo_store_at(syms.obj_idx, i, mo_load_at(syms.obj_idx, def));
-                mo_store_at(syms.sect,    i, mo_load_at(syms.sect, def));
-                mo_store_at(syms.value,   i, mo_load_at(syms.value, def));
-                mo_store_at(syms.kind,    i, 1);       // 升级成已定义
+                ls_bit64 _d_oidx = mo_load_at:syms.obj_idx,i:def;
+                ls_bit64 _d_sect = mo_load_at:syms.sect,i:def;
+                ls_bit64 _d_val  = mo_load_at:syms.value,i:def;
+                mo_store_at:syms.obj_idx,i:i,v:_d_oidx;
+                mo_store_at:syms.sect,i:i,v:_d_sect;
+                mo_store_at:syms.value,i:i,v:_d_val;
+                mo_store_at:syms.kind,i:i,v:1;       // 升级成已定义
             };
         };
         i = i + 1;
-    }
+    };
     or (n_weak > 0) {
-        mo_rd_print_cstr("lsld: weak-undef=");
-        mo_rd_print_int(n_weak);
-        mo_rd_print_cstr("\n");
+        mo_rd_print_cstr:"lsld: weak-undef=";
+        mo_rd_print_int:n_weak;
+        mo_rd_print_cstr:"\n";
     };
     return 1;
 }

@@ -1,0 +1,34 @@
+============================================================
+libls_platform.lslib  —— 连山平台层动态库  调用方式
+============================================================
+后缀 .lslib = 连山平台库（Mach-O MH_DYLIB），刻意与 C 库(.dylib/.a)
+区分：连山语法与 C 不同，避免混链。
+
+【为什么是动态库】
+  这是纯库（无 main / 无 _start），导出 _ls_plat_* 裸名接口，可被：
+    - C 程序      : extern long ls_plat_popcount(long); 直接调
+    - 连山程序     : import ls_platform;  正常调用 ls_plat_* 接口
+    - 其他 dylib/exe: 链接本库
+
+【★链接必须用显式路径（不能用 -l）】
+  ld 的 -lxxx 只会去找 libxxx.dylib，找不到 .lslib。
+  所以把库的完整路径写进命令行：
+
+    C 程序：
+      clang caller.c ./libls_platform.lslib -Wl,-rpath,"." -o caller
+      # 不能写 -lls_platform
+
+    连山程序：
+      import ls_platform;   # 走编译器正常流程，无需显式链接本 .lslib
+
+  运行时靠 install_name = @rpath/libls_platform.lslib，确保 rpath 指向
+  库所在目录（-Wl,-rpath,"<目录>"）。
+
+【查看本段说明】
+  otool -s __TEXT __lsxinfo libls_platform.lslib
+  （本段用 -sectcreate __TEXT __lsxinfo 内嵌进二进制，不占运行时逻辑）
+
+【构建】
+  make lib        产出 libls_platform.lslib 到仓库根目录
+  make lib-check  lib + 用调用方链接验证可被调用（期望 exit=136）
+============================================================

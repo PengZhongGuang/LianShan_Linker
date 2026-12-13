@@ -12,8 +12,8 @@ import mo_writer;
 import ld_main;
 
 // 自举入口：runtime/start.o 的 _start 会 call _main(argc, argv, envp)
-ls_bit64 main(ls_bit64 argc, ls_bit64 argv, ls_bit64 envp){
-    return lsld_main(argc, argv, envp);
+ls_bit64 main:(ls_bit64)argc,argv:(ls_bit64)argv,envp:(ls_bit64)envp){
+    return lsld_main:argc,argv:argv,envp:envp;
 }
 
 

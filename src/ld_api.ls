@@ -51,8 +51,8 @@ open const ls_bit64 LD_ERR_NO_ENTRY     = 4;
 open const ls_bit64 LD_ERR_BAD_RELOC    = 5;
 open const ls_bit64 LD_ERR_LAYOUT       = 6;
 
-LdCtx *ld_ctx_new(){
-    LdCtx *c = mo_rd_grow_one(128);
+open LdCtx *ld_ctx_new:(){
+    LdCtx *c = mo_rd_grow_one:128;
     c.status = LD_API_OK;
     c.err_code = LD_ERR_NONE;
     c.err_ptr = 0;
@@ -66,7 +66,7 @@ LdCtx *ld_ctx_new(){
     return c;
 }
 
-ls_bit64 lsld_api_version(){
+open ls_bit64 lsld_api_version:(){
     return LD_API_VERSION;
 }
 
@@ -77,11 +77,11 @@ ls_bit64 lsld_api_version(){
 //   "-o" <out> 可选（不给就只算长度不写文件）
 //   输出写到 ctx.out_ptr/out_len（arena 里），调用方负责落盘
 // ------------------------------------------------------------
-ls_bit64 lsld_api_run(LdCtx *ctx, ls_bit64 argc, ls_bit64 argv){
+open ls_bit64 lsld_api_run:(LdCtx *)ctx,argc:(ls_bit64)argc,argv:(ls_bit64)argv){
     or (argc < 2) {
         ctx.status = LD_API_ERR;
         ctx.err_code = LD_ERR_BAD_INPUT;
-        ctx.err_ptr = "lsld: no input objects";
+        ctx.err_ptr = "lsld:no input objects";
         return 1;
     };
 
@@ -89,6 +89,6 @@ ls_bit64 lsld_api_run(LdCtx *ctx, ls_bit64 argc, ls_bit64 argv){
     loop (; i < argc ; ; ;) {
         // TODO L1: mo_read_obj(ctx, argv[i])
         i = i + 1;
-    }
+    };
     return 0;
 }

@@ -15,60 +15,60 @@ import mo_reloc;
 import mo_writer;
 
 
-ls_bit64 main(ls_bit64 argc, ls_bit64 argv){
-    mo_rd_arena_init(268435456);
+ls_bit64 main:(ls_bit64)argc,argv:(ls_bit64)argv){
+    mo_rd_arena_init:268435456;
 
     // argv[1] = 输出文件，其余为 .o
     or (argc < 3) {
-        mo_rd_print_cstr("usage: test_ld <out> <obj...>\n");
+        mo_rd_print_cstr:"usage: test_ld <out> <obj...>\n";
         return 1;
     };
 
-    ls_bit64 out_path = mo_rd_argv(argv, 1);
-    ls_bit64 out_len = mo_rd_strlen(out_path);
+    ls_bit64 out_path = mo_rd_argv:argv,i:1;
+    ls_bit64 out_len = mo_rd_strlen:out_path;
 
-    MoObjSoA *objs = mo_objs_new(8);
+    MoObjSoA *objs = mo_objs_new:8;
     ls_bit64 i = 2;
     loop (; i < argc ; ; ;) {
-        ls_bit64 p = mo_rd_argv(argv, i);
-        ls_bit64 pl = mo_rd_strlen(p);
-        or (mo_read_obj(objs, p, pl) == 0) { return 1; };
+        ls_bit64 p = mo_rd_argv:argv,i:i;
+        ls_bit64 pl = mo_rd_strlen:p;
+        or ((mo_read_obj:objs,path_ptr:p,path_len:pl) == 0) { return 1; };
         i = i + 1;
-    }
-    SymSoA *syms = sym_new();
-    or (sym_merge_all(objs, syms) == 0) { return 1; };
-    or (sym_check_undef(syms) == 0) { return 1; };
+    };
+    SymSoA *syms = sym_new:;
+    or ((sym_merge_all:objs,syms:syms) == 0) { return 1; };
+    or ((sym_check_undef:syms) == 0) { return 1; };
 
-    ls_bit64 start_idx = sym_find_defined(syms, "_start", 6);
+    ls_bit64 start_idx = sym_find_defined:syms,name_ptr:"_start",name_len:6;
     or (start_idx == (0 - 1)) {
-        mo_rd_print_cstr("no _start\n");
+        mo_rd_print_cstr:"no _start\n";
         return 1;
     };
 
-    LdLayout *l = ld_new();
-    or (ld_build(l, objs, syms) == 0) { return 1; };
-    sym_assign_addrs(syms, objs, l);
-    l.entry_off = mo_load_at(syms.out_addr, start_idx) - MO_TEXT_VMADDR;
+    LdLayout *l = ld_new:;
+    or ((ld_build:l,objs:objs,syms:syms) == 0) { return 1; };
+    sym_assign_addrs:syms,objs:objs,l:l;
+    l.entry_off = (mo_load_at:syms.out_addr,i:start_idx) - MO_TEXT_VMADDR;
 
-    RelPatch *rl = rel_new(8192);
-    or (rel_plan_all(objs, syms, l, rl) == 0) { return 1; };
-    mo_rd_print_cstr("relocs=");
-    mo_rd_print_int(rl.n);
-    mo_rd_print_cstr("\n");
+    RelPatch *rl = rel_new:8192;
+    or ((rel_plan_all:objs,syms:syms,l:l,rl:rl) == 0) { return 1; };
+    mo_rd_print_cstr:"relocs=";
+    mo_rd_print_int:rl.n;
+    mo_rd_print_cstr:"\n";
 
-    ls_bit64 fd = mo_rd_open(out_path, 0x601, 493);
+    ls_bit64 fd = mo_rd_open:out_path,f:0x601,m:493;
     or (fd < 0) {
-        mo_rd_print_cstr("cannot create output\n");
+        mo_rd_print_cstr:"cannot create output\n";
         return 1;
     };
-    ls_bit64 ok = mo_write_exec(objs, syms, l, rl, fd);
-    mo_rd_close(fd);
+    ls_bit64 ok = mo_write_exec:objs,syms:syms,l:l,rl:rl,fd64:fd;
+    mo_rd_close:fd;
     or (ok == 1) {
-        mo_rd_print_cstr("wrote ");
-        mo_rd_print(out_path, out_len);
-        mo_rd_print_cstr("\n");
+        mo_rd_print_cstr:"wrote ";
+        mo_rd_print:out_path,n:out_len;
+        mo_rd_print_cstr:"\n";
         return 0;
     };
-    mo_rd_print_cstr("write failed\n");
+    mo_rd_print_cstr:"write failed\n";
     return 1;
 }
