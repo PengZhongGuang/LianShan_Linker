@@ -43,10 +43,10 @@ open ls_bit64 wk_put1:(WkOut *)o,v64:(ls_bit64)v64){
 
 open ls_bit64 wk_put4:(WkOut *)o,v64:(ls_bit64)v64){
     ls_bit64 v = v64;
-    (wk_put1:o,v64:v) & 255;
-    (wk_put1:o,v64:(v >> 8)) & 255;
-    (wk_put1:o,v64:(v >> 16)) & 255;
-    (wk_put1:o,v64:(v >> 24)) & 255;
+    wk_put1:o,v64:v;
+    wk_put1:o,v64:(v >> 8);
+    wk_put1:o,v64:(v >> 16);
+    wk_put1:o,v64:(v >> 24);
     return 0;
 }
 
@@ -546,7 +546,7 @@ open ls_bit64 mo_write_exec:(MoObjSoA *)objs,syms:(SymSoA *)syms,l:(LdLayout *)l
     loop (; ut_i < 42 ; ut_i = ut_i + 1; ;) {
         // rip 是第 16 个 u64（rax..r15 之后）
         or (ut_i == 16) {
-            (wk_put8:o,v64:MO_TEXT_VMADDR) + l.entry_off;
+            wk_put8:o,v64:(MO_TEXT_VMADDR + l.entry_off);
         };
         or (ut_i != 16) {
             wk_put8:o,v64:0;

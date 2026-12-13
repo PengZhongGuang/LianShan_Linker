@@ -274,7 +274,7 @@ open ls_bit64 mo_read_obj:(MoObjSoA *)objs,path_ptr:(ls_bit64)path_ptr,path_len:
             ls_bit64 s_off = cmd_off + MO_SEGCMD64_SIZE;
             ls_bit64 si = 0;
             loop (; si < nsects ; si = si + 1; ;) {
-                ls_bit64 kind = (mo_sect_kind:buf,off:s_off) + si * MO_SECT64_SIZE;
+                ls_bit64 kind = mo_sect_kind:buf,off:(s_off + si * MO_SECT64_SIZE);
                 // 只收我们要的节
                 or (kind != SEC_UNKNOWN && n_sects < 8) {
                     ls_bit64 sk = kind;

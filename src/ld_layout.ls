@@ -13,7 +13,7 @@ import mo_reader;
 import mo_symtab;
 import ls_platform;
 
-open const ls_bit64 LD_SEC_NONE = 0 - 1;   // 无输出节（用 == 比较，不用 >=）
+open const ls_bit64 LD_SEC_NONE = 0xFFFFFFFFFFFFFFFF;   // 无输出节（用 == 比较，不用 >=）
 
 open bitGroup LdLayout {
     ls_bit64 *sec_kind;      // 输出节 kind（SEC_TEXT 等）
