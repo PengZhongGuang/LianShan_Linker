@@ -84,14 +84,14 @@ open LdLayout *ld_new:(){
     l.linkedit_size = 0;
     l.entry_off = 0;
     // 5 个固定输出节：text / cstring / data / bss / proof
-    l.sec_kind    = (mo_rd_grow_one:5) * 8;
-    l.sec_fileoff = (mo_rd_grow_one:5) * 8;
-    l.sec_vmaddr  = (mo_rd_grow_one:5) * 8;
-    l.sec_size    = (mo_rd_grow_one:5) * 8;
-    l.sec_align   = (mo_rd_grow_one:5) * 8;
+    l.sec_kind    = mo_rd_grow_one:(5 * 8);
+    l.sec_fileoff = mo_rd_grow_one:(5 * 8);
+    l.sec_vmaddr  = mo_rd_grow_one:(5 * 8);
+    l.sec_size    = mo_rd_grow_one:(5 * 8);
+    l.sec_align   = mo_rd_grow_one:(5 * 8);
     // 输入映射：512 obj × 8 节上限
-    l.in_to_sec   = (mo_rd_grow_one:4096) * 8;
-    l.in_sec_off  = (mo_rd_grow_one:4096) * 8;
+    l.in_to_sec   = mo_rd_grow_one:(4096 * 8);
+    l.in_sec_off  = mo_rd_grow_one:(4096 * 8);
     // 初始化 kind
     ld_store_at:l.sec_kind,i:0,v:SEC_TEXT;
     ld_store_at:l.sec_kind,i:1,v:SEC_CSTRING;
@@ -134,13 +134,13 @@ open ls_bit64 ld_build:(LdLayout *)l64,objs:(MoObjSoA *)objs,syms:(SymSoA *)syms
                 ls_bit64 cur_sz = ld_load_at:l.sec_size,i:ti;
                 ls_bit64 a = ld_load_at:l.sec_align,i:ti;
                 ls_bit64 off = ld_align_up:cur_sz,a:a;
-                ls_bit64 _ix = (ld_load_at:l.in_to_sec,i:oi) * 8 + si;
+                ls_bit64 _ix = oi * 8 + si;
                 ld_store_at:l.in_to_sec,i:_ix,v:ti;
-                ls_bit64 _ix2 = (ld_load_at:l.in_sec_off,i:oi) * 8 + si;
+                ls_bit64 _ix2 = oi * 8 + si;
                 ld_store_at:l.in_sec_off,i:_ix2,v:off;
                 ld_store_at:l.sec_size,i:ti,v:(off + ssize);
             } or (1) {
-                ls_bit64 _ix3 = (ld_load_at:l.in_to_sec,i:oi) * 8 + si;
+                ls_bit64 _ix3 = oi * 8 + si;
                 ld_store_at:l.in_to_sec,i:_ix3,v:LD_SEC_NONE;
             };
             si = si + 1;

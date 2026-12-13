@@ -148,10 +148,10 @@ open ls_bit64 sym_merge_all:(MoObjSoA *)objs,syms:(SymSoA *)syms){
         loop (; si < nsyms ; ; ;) {
             ls_bit64 kind = 2;   // 0=undef 1=global defined 2=其他（忽略）
             ls_bit64 n_off = symoff + si * MO_NLIST64_SIZE;
-            ls_bit64 strx  = (mo_u32:buf,off:n_off) + 0;
+            ls_bit64 strx  = mo_u32:buf,off:(n_off + 0);
             ls_bit64 ntype = ls_plat_load1:(buf + n_off + 4);
             ls_bit64 nsect = ls_plat_load1:(buf + n_off + 5);
-            ls_bit64 nval  = (mo_u64:buf,off:n_off) + 8;
+            ls_bit64 nval  = mo_u64:buf,off:(n_off + 8);
 
             // 名字（\0 结尾，但要从 strtab 数长度）
             ls_bit64 name_ptr = buf + stroff + strx;

@@ -26,7 +26,7 @@ open bitGroup LdOptions {
 
 open LdOptions *ld_opts_new:(){
     LdOptions *o = mo_rd_grow_one:256;
-    o.inputs = (mo_rd_alloc_p:32) * 8;
+    o.inputs = mo_rd_alloc_p:(32 * 8);
     o.n_inputs = 0;
     o.out_ptr = 0;
     o.out_len = 0;

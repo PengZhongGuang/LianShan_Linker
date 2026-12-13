@@ -88,7 +88,7 @@ open ls_bit64 mo_u32:(ls_bit64)base,off:(ls_bit64)off){
 
 open ls_bit64 mo_u64:(ls_bit64)base,off:(ls_bit64)off){
     ls_bit64 lo = mo_u32:base,off:off;
-    ls_bit64 hi = (mo_u32:base,off:off) + 4;
+    ls_bit64 hi = mo_u32:base,off:(off + 4);
     return lo | (hi << 32);
 }
 
@@ -254,7 +254,7 @@ open ls_bit64 mo_read_obj:(MoObjSoA *)objs,path_ptr:(ls_bit64)path_ptr,path_len:
     };
 
     // 4. 遍历 load commands：找 LC_SEGMENT_64 / LC_SYMTAB
-    ls_bit64 sect_blk = (mo_rd_grow_one:64) * 8;   // 每 obj 最多 8 节 × 8 字段
+    ls_bit64 sect_blk = mo_rd_grow_one:(64 * 8);   // 每 obj 最多 8 节 × 8 字段
     ls_bit64 *sbp[] = sect_blk;
     ls_bit64 n_sects = 0;
     ls_bit64 symoff = 0;
@@ -266,11 +266,11 @@ open ls_bit64 mo_read_obj:(MoObjSoA *)objs,path_ptr:(ls_bit64)path_ptr,path_len:
     ls_bit64 ci = 0;
     loop (; ci < ncmds ; ; ;) {
         ls_bit64 cmd = mo_u32:buf,off:cmd_off;
-        ls_bit64 cmdsize = (mo_u32:buf,off:cmd_off) + 4;
+        ls_bit64 cmdsize = mo_u32:buf,off:(cmd_off + 4);
 
         or (cmd == LC_SEGMENT_64) {
             // 段内节数
-            ls_bit64 nsects = (mo_u32:buf,off:cmd_off) + 64;
+            ls_bit64 nsects = mo_u32:buf,off:(cmd_off + 64);
             ls_bit64 s_off = cmd_off + MO_SEGCMD64_SIZE;
             ls_bit64 si = 0;
             loop (; si < nsects ; si = si + 1; ;) {
@@ -279,13 +279,13 @@ open ls_bit64 mo_read_obj:(MoObjSoA *)objs,path_ptr:(ls_bit64)path_ptr,path_len:
                 or (kind != SEC_UNKNOWN && n_sects < 8) {
                     ls_bit64 sk = kind;
                     ls_bit64 sbase = s_off + si * MO_SECT64_SIZE;
-                    ls_bit64 so = (mo_u32:buf,off:sbase) + 48; // offset  (+48=offset, +32=addr,+40=size)
-                    ls_bit64 sa = (mo_u64:buf,off:sbase) + 32; // addr
-                    ls_bit64 ss = (mo_u64:buf,off:sbase) + 40; // size
-                    ls_bit64 rl_off2= (mo_u32:buf,off:sbase) + 56; // reloff
-                    ls_bit64 sn = (mo_u32:buf,off:sbase) + 60; // nreloc
-                    ls_bit64 al = (mo_u32:buf,off:sbase) + 52; // align
-                    ls_bit64 sflags = (mo_u32:buf,off:sbase) + 64; // flags
+                    ls_bit64 so = mo_u32:buf,off:(sbase + 48); // offset  (+48=offset, +32=addr,+40=size)
+                    ls_bit64 sa = mo_u64:buf,off:(sbase + 32); // addr
+                    ls_bit64 ss = mo_u64:buf,off:(sbase + 40); // size
+                    ls_bit64 rl_off2= mo_u32:buf,off:(sbase + 56); // reloff
+                    ls_bit64 sn = mo_u32:buf,off:(sbase + 60); // nreloc
+                    ls_bit64 al = mo_u32:buf,off:(sbase + 52); // align
+                    ls_bit64 sflags = mo_u32:buf,off:(sbase + 64); // flags
                     // 用 mo_store_at 写，避免 sbp 指针别名被优化掉
                     mo_store_at:sect_blk,i:(n_sects * 8 + 0),v:sk;
                     mo_store_at:sect_blk,i:(n_sects * 8 + 1),v:so;
@@ -300,10 +300,10 @@ open ls_bit64 mo_read_obj:(MoObjSoA *)objs,path_ptr:(ls_bit64)path_ptr,path_len:
             };
         };
         or (cmd == LC_SYMTAB) {
-            symoff  = (mo_u32:buf,off:cmd_off) + 8;
-            nsyms   = (mo_u32:buf,off:cmd_off) + 12;
-            stroff  = (mo_u32:buf,off:cmd_off) + 16;
-            strsize = (mo_u32:buf,off:cmd_off) + 20;
+            symoff  = mo_u32:buf,off:(cmd_off + 8);
+            nsyms   = mo_u32:buf,off:(cmd_off + 12);
+            stroff  = mo_u32:buf,off:(cmd_off + 16);
+            strsize = mo_u32:buf,off:(cmd_off + 20);
         };
 
         cmd_off = cmd_off + cmdsize;
@@ -311,11 +311,11 @@ open ls_bit64 mo_read_obj:(MoObjSoA *)objs,path_ptr:(ls_bit64)path_ptr,path_len:
     };
 
     mo_store_at:objs.n_sects,i:idx,v:n_sects;
-    ls_bit64 *sb[] = objs.sect_blk; sb[idx] = sect_blk;
-    ls_bit64 *so2[] = objs.symoff;   so2[idx] = symoff;
-    ls_bit64 *sn2[] = objs.nsyms;    sn2[idx] = nsyms;
-    ls_bit64 *st[] = objs.stroff;   st[idx] = stroff;
-    ls_bit64 *sz2[] = objs.strsize; sz2[idx] = strsize;
+    ls_plat_storeu64:(objs.sect_blk + idx * 8),v:sect_blk;
+    ls_plat_storeu64:(objs.symoff   + idx * 8),v:symoff;
+    ls_plat_storeu64:(objs.nsyms    + idx * 8),v:nsyms;
+    ls_plat_storeu64:(objs.stroff   + idx * 8),v:stroff;
+    ls_plat_storeu64:(objs.strsize  + idx * 8),v:strsize;
 
     objs.n_objs = idx + 1;
     return 1;
@@ -327,7 +327,7 @@ open ls_bit64 mo_read_obj:(MoObjSoA *)objs,path_ptr:(ls_bit64)path_ptr,path_len:
 open ls_bit64 mo_sect_field:(MoObjSoA *)objs,obj_idx:(ls_bit64)obj_idx,si:(ls_bit64)si,field:(ls_bit64)field){
     ls_bit64 *sb1[] = objs.sect_blk;
     ls_bit64 base = sb1[obj_idx];
-    return (mo_load_at:base,i:si) * 8 + field;
+    return mo_load_at:base,i:(si * 8 + field);
 }
 
 // 打印转发（供其它模块使用；避免各模块重复 extern 触发返回类型歧义）

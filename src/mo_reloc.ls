@@ -98,27 +98,27 @@ open ls_bit64 reloc_apply_one:(ls_bit64)loc,sym_addr:(ls_bit64)sym_addr,addend:(
 //     与文档里「从低位起」的直觉相反，已用 otool -rv 对拍验证。
 // ------------------------------------------------------------
 open ls_bit64 reloc_rtype:(ls_bit64)buf,off:(ls_bit64)off){
-    ls_bit64 w = (mo_u32:buf,off:off) + 4;
+    ls_bit64 w = mo_u32:buf,off:(off + 4);
     return (w >> 28) & 0xF;
 }
 
 open ls_bit64 reloc_rextern:(ls_bit64)buf,off:(ls_bit64)off){
-    ls_bit64 w = (mo_u32:buf,off:off) + 4;
+    ls_bit64 w = mo_u32:buf,off:(off + 4);
     return (w >> 27) & 1;
 }
 
 open ls_bit64 reloc_rlen:(ls_bit64)buf,off:(ls_bit64)off){
-    ls_bit64 w = (mo_u32:buf,off:off) + 4;
+    ls_bit64 w = mo_u32:buf,off:(off + 4);
     return (w >> 25) & 3;
 }
 
 open ls_bit64 reloc_rpcrel:(ls_bit64)buf,off:(ls_bit64)off){
-    ls_bit64 w = (mo_u32:buf,off:off) + 4;
+    ls_bit64 w = mo_u32:buf,off:(off + 4);
     return (w >> 24) & 1;
 }
 
 open ls_bit64 reloc_rsymnum:(ls_bit64)buf,off:(ls_bit64)off){
-    ls_bit64 w = (mo_u32:buf,off:off) + 4;
+    ls_bit64 w = mo_u32:buf,off:(off + 4);
     return w & 0xFFFFFF;
 }
 
@@ -141,9 +141,9 @@ open bitGroup RelPatch {
 open RelPatch *rel_new:(ls_bit64)cap64){
     ls_bit64 cap = cap64;
     RelPatch *r = mo_rd_grow_one:64;
-    r.p_off = (mo_rd_grow_one:cap) * 8;
-    r.p_val = (mo_rd_grow_one:cap) * 8;
-    r.p_len = (mo_rd_grow_one:cap) * 8;
+    r.p_off = mo_rd_grow_one:(cap * 8);
+    r.p_val = mo_rd_grow_one:(cap * 8);
+    r.p_len = mo_rd_grow_one:(cap * 8);
     r.n = 0;
     r.cap = cap;
     return r;
@@ -172,7 +172,7 @@ open ls_bit64 rel_lookup:(MoObjSoA *)objs,syms:(SymSoA *)syms,oi:(ls_bit64)oi,sy
     ls_bit64 in_symoff = mo_load_at:objs.symoff,i:oi;
     ls_bit64 in_stroff = mo_load_at:objs.stroff,i:oi;
     ls_bit64 n_off = in_symoff + sym_idx * MO_NLIST64_SIZE;
-    ls_bit64 strx = (mo_u32:inbuf,off:n_off) + 0;
+    ls_bit64 strx = mo_u32:inbuf,off:(n_off + 0);
     ls_bit64 name_ptr = inbuf + in_stroff + strx;
     ls_bit64 name_len = 0;
     ls_bit64 c = ls_plat_load1:(name_ptr + name_len);
@@ -190,11 +190,11 @@ open ls_bit64 reloc_apply_sect:(MoObjSoA *)objs,syms:(SymSoA *)syms,l:(LdLayout 
     ls_bit64 nreloc = mo_sect_field:objs,obj_idx:oi,si:si,field:5;
     or (nreloc == 0) { return 1; };
 
-    ls_bit64 to_sec = (mo_load_at:l.in_to_sec,i:oi) * 8 + si;
+    ls_bit64 to_sec = mo_load_at:l.in_to_sec,i:(oi * 8 + si);
     or (to_sec == (0 - 1)) { return 1; };
 
     ls_bit64 out_base_fileoff = mo_load_at:l.sec_fileoff,i:to_sec;
-    ls_bit64 in_off  = (mo_load_at:l.in_sec_off,i:oi) * 8 + si;
+    ls_bit64 in_off  = mo_load_at:l.in_sec_off,i:(oi * 8 + si);
     ls_bit64 inbuf   = mo_load_at:objs.bytes,i:oi;
     ls_bit64 in_sec_off = mo_sect_field:objs,obj_idx:oi,si:si,field:1;
     ls_bit64 out_sect_vmaddr = mo_load_at:l.sec_vmaddr,i:to_sec;
@@ -226,14 +226,14 @@ open ls_bit64 reloc_apply_sect:(MoObjSoA *)objs,syms:(SymSoA *)syms,l:(LdLayout 
             // 节内重定位：r_symbolnum = 节号（1-based）
             ls_bit64 in_si = r_sym - 1;
             ls_bit64 in_sect_base = mo_sect_field:objs,obj_idx:oi,si:in_si,field:2;
-            ls_bit64 out_to_sec = (mo_load_at:l.in_to_sec,i:oi) * 8 + in_si;
+            ls_bit64 out_to_sec = mo_load_at:l.in_to_sec,i:(oi * 8 + in_si);
             or (out_to_sec == (0 - 1)) {
                 mo_rd_print_cstr:"lsld: local reloc to unmapped section\n";
                 return 0;
             };
             ls_bit64 _sv = mo_load_at:l.sec_vmaddr,i:out_to_sec;
-            ls_bit64 _io = mo_load_at:l.in_sec_off,i:oi;
-            sym_addr = _sv + _io * 8 + in_si - in_sect_base;
+            ls_bit64 _io = mo_load_at:l.in_sec_off,i:(oi * 8 + in_si);
+            sym_addr = _sv + _io - in_sect_base;
         };
 
         // 加数 A：取输入 .o 里该位置的原始字节

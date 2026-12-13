@@ -271,14 +271,14 @@ open ls_bit64 wk_copy_sect:(WkOut *)o64,objs:(MoObjSoA *)objs,l:(LdLayout *)l,ou
     ls_bit64 out_si = out_si64;
     loop (ls_bit64 oi = 0; oi < objs.n_objs ; oi = oi + 1; ;) {
         loop (ls_bit64 si = 0; si < mo_load_at:objs.n_sects,i:oi; si = si + 1; ;) {
-            ls_bit64 to_sec = (mo_load_at:l.in_to_sec,i:oi) * 8 + si;
+            ls_bit64 to_sec = mo_load_at:l.in_to_sec,i:(oi * 8 + si);
             or (to_sec == out_si) {
                 ls_bit64 inbuf  = mo_load_at:objs.bytes,i:oi;
                 ls_bit64 s_off  = mo_sect_field:objs,obj_idx:oi,si:si,field:1;
                 ls_bit64 s_size = mo_sect_field:objs,obj_idx:oi,si:si,field:3;
                 ls_bit64 _fo = mo_load_at:l.sec_fileoff,i:out_si;
-                ls_bit64 _io2 = mo_load_at:l.in_sec_off,i:oi;
-                ls_bit64 dp = o.ptr + _fo + _io2 * 8 + si;
+                ls_bit64 _io2 = mo_load_at:l.in_sec_off,i:(oi * 8 + si);
+                ls_bit64 dp = o.ptr + _fo + _io2;
                 ls_bit64 sp = inbuf + s_off;
                 // 坑：循环体内「load1 后接 store1」时若地址表达式含乘加，会被错误折叠；
                 //     先算好 sp+k 与 dp+k 的局部变量再读写（ptest4 验证）
