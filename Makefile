@@ -39,7 +39,7 @@ PLAT_WEAK := -Wl,-U,_ls_plat_syscall0_raw -Wl,-U,_ls_plat_syscall1_raw \
              -Wl,-U,_ls_plat_syscall4_raw -Wl,-U,_ls_plat_syscall5_raw \
              -Wl,-U,_ls_plat_syscall6_raw
 
-.PHONY: all lslink test e2e clean check-env
+.PHONY: all lslink test e2e bootstrap clean check-env
 
 all: lslink
 
@@ -79,7 +79,15 @@ lslink: check-env $(SRCS)
 e2e: check-env
 	@bash tests/e2e/run_e2e.sh
 
-test: e2e
+# ------------------------------------------------------------
+# bootstrap：链接器自举测试（用 LSL 链接自己，N 层收敛 fixpoint）
+#   L0=clang原生 → L1/L2/L3 自举；验收 LSL1==LSL2==LSL3 逐字节一致
+#   注意：产出是 LC_UNIXTHREAD 裸启动，自举链用 start_lslink.o（从栈读 argc/argv）
+# ------------------------------------------------------------
+bootstrap: check-env
+	@bash tests/e2e/run_bootstrap.sh
+
+test: e2e bootstrap
 
 clean:
 	@rm -rf "$(OUT)"
