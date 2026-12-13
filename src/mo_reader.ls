@@ -92,6 +92,24 @@ open ls_bit64 mo_u64:(ls_bit64)base,off:(ls_bit64)off{
     return lo | (hi << 32);
 }
 
+open ls_bit64 mo_u8:(ls_bit64)base,off:(ls_bit64)off{
+    return ls_plat_load1:(base + off);
+}
+
+// 读 ASCII 十进制整数（ar 成员头，固定宽度 len 字节，遇非数字停）
+open ls_bit64 mo_rd_atoi:(ls_bit64)buf,off:(ls_bit64)off,len:(ls_bit64)len{
+    ls_bit64 v = 0;
+    ls_bit64 i = 0;
+    ls_bit64 stop = 0;
+    loop (; i < len && stop == 0 ; ; ;) {
+        ls_bit64 c = ls_plat_load1:(buf + off + i);
+        or (c < 0x30 || c > 0x39) { stop = 1; };
+        or (stop == 0) { v = v * 10 + (c - 0x30); };
+        i = i + 1;
+    };
+    return v;
+}
+
 // ------------------------------------------------------------
 // 池扩容：新申请 + 老数据按 8 字节拷贝
 // （连山无 realloc 语义保证，这里显式新建 + 拷）
@@ -201,34 +219,17 @@ open ls_bit64 mo_seg_kind:(ls_bit64)base,off:(ls_bit64)off{
 }
 
 // ------------------------------------------------------------
-// 读一个 .o
-//   返回 1 成功 / 0 失败
+// 解析单个 Mach-O（内存 buffer，从 off 开始，长度 n）→ 写入 objs 第 idx 槽
+//   返回 1 成功 / 0 失败（失败不递增 n_objs，由调用方决定）
+//   ★ 单 Mach-O 文件与 .a archive 的每个成员，都复用本函数。
 // ------------------------------------------------------------
-open ls_bit64 mo_read_obj:(MoObjSoA *)objs,path_ptr:(ls_bit64)path_ptr,path_len:(ls_bit64)path_len{
-    mo_ensure_obj_cap:objs;
-    ls_bit64 idx = objs.n_objs;
-
-    // 1. 读文件
-    ls_bit64 fd = ls_open:path_ptr,f:0,m:0;
-    or (fd < 0) {
-        ls_emit_print_str:"lsld: cannot open ";
-        ls_print_str:path_ptr,n:path_len;
-        ls_print_str:"\n",n:1;
-        return 0;
-    };
-    // 按文件实际大小分配（1MB 大块会让 arena 碎片化，且多文件时互相挤压）
-    ls_bit64 fsz = ls_plat_lseek:fd,off:0,whence:2;
-    ls_plat_lseek:fd,off:0,whence:0;
-    ls_bit64 alloc_sz = fsz + 64;
-    ls_bit64 buf = mo_alloc_file:fsz;
-    ls_bit64 n = ls_read:fd,buf:buf,n:alloc_sz;
-    ls_close:fd;
+open ls_bit64 mo_parse_one:(MoObjSoA *)objs,idx:(ls_bit64)idx,buf:(ls_bit64)buf,n:(ls_bit64)n{
     or (n < MO_HEADER64_SIZE) {
         ls_emit_print_str:"lsld: file too small\n";
         return 0;
     };
 
-    // 2. 校验 magic
+    // 校验 magic
     ls_bit64 magic = mo_u32:buf,off:0;
     or (magic != MH_MAGIC_64 && magic != MH_CIGAM_64) {
         ls_emit_print_str:"lsld: not a Mach-O object\n";
@@ -238,8 +239,7 @@ open ls_bit64 mo_read_obj:(MoObjSoA *)objs,path_ptr:(ls_bit64)path_ptr,path_len:
     // 3. 记字段
     // 坑：`ls_bit64 *pp[] = arr; pp[idx] = v;` 会被编译器生成
     //     `movq $符号` 且不发重定位 → 槽位写错。一律走 ls_plat_storeu64。
-    ls_plat_storeu64:(objs.path_ptr + idx * 8),v:path_ptr;
-    ls_plat_storeu64:(objs.path_len + idx * 8),v:path_len;
+    //   注：path_ptr/path_len 由调用方写入槽（本函数只管 Mach-O 解析）。
     ls_plat_storeu64:(objs.bytes    + idx * 8),v:buf;
     ls_plat_storeu64:(objs.size     + idx * 8),v:n;
 
@@ -317,9 +317,136 @@ open ls_bit64 mo_read_obj:(MoObjSoA *)objs,path_ptr:(ls_bit64)path_ptr,path_len:
     ls_plat_storeu64:(objs.stroff   + idx * 8),v:stroff;
     ls_plat_storeu64:(objs.strsize  + idx * 8),v:strsize;
 
+    return 1;
+}
+
+// ------------------------------------------------------------
+// 读一个输入文件（.o 或 .a archive）
+//   返回 1 成功 / 0 失败。可向 objs 写入 1 个或多个对象槽：
+//     - 单个 Mach-O .o  → 1 槽
+//     - .a archive       → 每个成员 .o 各 1 槽
+// ------------------------------------------------------------
+open ls_bit64 mo_read_obj:(MoObjSoA *)objs,path_ptr:(ls_bit64)path_ptr,path_len:(ls_bit64)path_len{
+    // 1. 读文件
+    ls_bit64 fd = ls_open:path_ptr,f:0,m:0;
+    or (fd < 0) {
+        ls_emit_print_str:"lsld: cannot open ";
+        ls_print_str:path_ptr,n:path_len;
+        ls_print_str:"\n",n:1;
+        return 0;
+    };
+    // 按文件实际大小分配（1MB 大块会让 arena 碎片化，且多文件时互相挤压）
+    ls_bit64 fsz = ls_plat_lseek:fd,off:0,whence:2;
+    ls_plat_lseek:fd,off:0,whence:0;
+    ls_bit64 alloc_sz = fsz + 64;
+    ls_bit64 buf = mo_alloc_file:fsz;
+    ls_bit64 n = ls_read:fd,buf:buf,n:alloc_sz;
+    ls_close:fd;
+    or (n < 8) {
+        ls_emit_print_str:"lsld: file too small\n";
+        return 0;
+    };
+
+    // 2. 判断是否 archive：头 8 字节 "!<arch>\n"
+    ls_bit64 is_arch = mo_is_archive:buf;
+    or (is_arch == 1) {
+        return mo_read_archive:objs,buf:buf,n:n,path_ptr:path_ptr,path_len:path_len;
+    };
+
+    // 3. 单个 Mach-O
+    mo_ensure_obj_cap:objs;
+    ls_bit64 idx = objs.n_objs;
+    ls_plat_storeu64:(objs.path_ptr + idx * 8),v:path_ptr;
+    ls_plat_storeu64:(objs.path_len + idx * 8),v:path_len;
+    or ((mo_parse_one:objs,idx:idx,buf:buf,n:n) == 0) {
+        return 0;
+    };
     objs.n_objs = idx + 1;
     return 1;
 }
+
+// ------------------------------------------------------------
+// 判断 buffer 是否是 ar archive（"!<arch>\n" 共 8 字节）
+// ------------------------------------------------------------
+open ls_bit64 mo_is_archive:(ls_bit64)buf{
+    or ((mo_u32:buf,off:0) != 0x72613c21) { return 0; };   // "!<ar"（小端读）
+    ls_bit64 c4 = mo_u32:buf,off:4;
+    // 期待 "ch>\n"（小端读 u32 为 0x0a3e6863）
+    or (c4 != 0x0a3e6863) { return 0; };
+    return 1;
+}
+
+// ------------------------------------------------------------
+// 解析 ar archive：遍历成员，每个 Mach-O 成员各占一槽
+//   BSD 格式：成员头 60 字节（==" 结尾），其中 name 字段 "#1/NN" 表示
+//   真名占 NN 字节、紧跟在头后（名字本身 + 对齐，然后是数据）。
+//   经典格式（GNU）：名字字段直接是 "foo.o/"。
+//   本函数两种都处理；跳过符号表成员（名字 "/" 或 "__.SYMDEF"）。
+// ------------------------------------------------------------
+open ls_bit64 mo_read_archive:(MoObjSoA *)objs,buf:(ls_bit64)buf,n:(ls_bit64)n,path_ptr:(ls_bit64)path_ptr,path_len:(ls_bit64)path_len{
+    ls_bit64 off = 8;   // 跳过 "!<arch>\n"
+    ls_bit64 got = 0;
+    ls_bit64 done = 0;
+    loop (; off + 60 <= n && done == 0 ; ; ;) {
+        // 成员头固定 60 字节，末两字节是 "`\n"（0x60 0x0a）
+        ls_bit64 magic1 = mo_u8:buf,off:(off + 58);
+        ls_bit64 magic2 = mo_u8:buf,off:(off + 59);
+        or (magic1 != 0x60 || magic2 != 0x0a) { done = 1; };
+        or (done == 0) {
+
+        // 数据大小：头 +48 起 10 字节 ASCII 十进制
+        ls_bit64 dsize = mo_rd_atoi:buf,off:(off + 48),len:10;
+        // 名字字段：头 +0 起 16 字节
+        ls_bit64 name0 = mo_u8:buf,off:(off + 0);
+
+        ls_bit64 data_off = off + 60;
+        ls_bit64 data_len = dsize;
+
+        // 判断 BSD 内联名 "#1/NN"
+        ls_bit64 inline_name = 0;
+        or (name0 == 0x23) {   // '#'
+            // "#1/" 后的数字
+            inline_name = mo_rd_atoi:buf,off:(off + 3),len:13;
+            data_off = data_off + inline_name;   // 跳过名字字节
+            data_len = dsize - inline_name;
+        };
+
+        // 跳过符号表成员：经典 "/" 、BSD "__.SYMDEF" 或空数据
+        ls_bit64 is_symtab = 0;
+        or (name0 == 0x2f) { is_symtab = 1; };   // "/"
+        or (name0 == 0x5f) { is_symtab = 1; };   // "_" (__.SYMDEF...)
+        or (data_len < MO_HEADER64_SIZE) { is_symtab = 1; };
+
+        or (is_symtab == 0) {
+            // 成员数据 buf+data_off，长 data_len 是个 Mach-O
+            ls_bit64 moff = buf + data_off;
+            ls_bit64 mmagic = mo_u32:moff,off:0;
+            or (mmagic == MH_MAGIC_64 || mmagic == MH_CIGAM_64) {
+                mo_ensure_obj_cap:objs;
+                ls_bit64 idx = objs.n_objs;
+                ls_plat_storeu64:(objs.path_ptr + idx * 8),v:path_ptr;
+                ls_plat_storeu64:(objs.path_len + idx * 8),v:path_len;
+                or ((mo_parse_one:objs,idx:idx,buf:moff,n:data_len) == 1) {
+                    objs.n_objs = idx + 1;
+                    got = got + 1;
+                };
+            };
+        };
+
+        // 移动到下一个成员：数据区按偶数对齐（ar 成员 = 头+数据，数据奇数长补 1 字节）
+        ls_bit64 step = 60 + dsize;
+        or ((dsize & 1) == 1) { step = step + 1; };
+        off = off + step;
+
+        };
+    };
+    or (got == 0) {
+        ls_emit_print_str:"lsld: archive has no objects\n";
+        return 0;
+    };
+    return 1;
+}
+
 
 // ------------------------------------------------------------
 // 读本 .o 第 si 节的字段（kind/off/addr/size/reloff/nreloc/align）

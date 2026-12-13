@@ -15,7 +15,7 @@ import mo_reloc;
 import mo_writer;
 
 
-ls_bit64 main:(ls_bit64)argc,argv:(ls_bit64)argv){
+ls_bit64 main:(ls_bit64)argc,argv:(ls_bit64)argv{
     mo_rd_arena_init:268435456;
 
     // argv[1] = 输出文件，其余为 .o
