@@ -83,12 +83,12 @@ open LdLayout *ld_new:(){
     l.linkedit_vmaddr = 0;
     l.linkedit_size = 0;
     l.entry_off = 0;
-    // 5 个固定输出节：text / cstring / data / bss / proof
-    l.sec_kind    = mo_rd_grow_one:(5 * 8);
-    l.sec_fileoff = mo_rd_grow_one:(5 * 8);
-    l.sec_vmaddr  = mo_rd_grow_one:(5 * 8);
-    l.sec_size    = mo_rd_grow_one:(5 * 8);
-    l.sec_align   = mo_rd_grow_one:(5 * 8);
+    // 6 个固定输出节：text / cstring / data / bss / proof / ctor
+    l.sec_kind    = mo_rd_grow_one:(6 * 8);
+    l.sec_fileoff = mo_rd_grow_one:(6 * 8);
+    l.sec_vmaddr  = mo_rd_grow_one:(6 * 8);
+    l.sec_size    = mo_rd_grow_one:(6 * 8);
+    l.sec_align   = mo_rd_grow_one:(6 * 8);
     // 输入映射：512 obj × 8 节上限
     l.in_to_sec   = mo_rd_grow_one:(4096 * 8);
     l.in_sec_off  = mo_rd_grow_one:(4096 * 8);
@@ -98,7 +98,8 @@ open LdLayout *ld_new:(){
     ld_store_at:l.sec_kind,i:2,v:SEC_DATA;
     ld_store_at:l.sec_kind,i:3,v:SEC_BSS;
     ld_store_at:l.sec_kind,i:4,v:SEC_PROOF;
-    l.n_secs = 5;
+    ld_store_at:l.sec_kind,i:5,v:SEC_CTOR;
+    l.n_secs = 6;
     return l;
 }
 
@@ -114,11 +115,13 @@ open ls_bit64 ld_build:(LdLayout *)l64,objs:(MoObjSoA *)objs,syms:(SymSoA *)syms
     ld_store_at:l.sec_size,i:2,v:0;
     ld_store_at:l.sec_size,i:3,v:0;
     ld_store_at:l.sec_size,i:4,v:0;
+    ld_store_at:l.sec_size,i:5,v:0;
     ld_store_at:l.sec_align,i:0,v:16;   // __text 16 对齐
     ld_store_at:l.sec_align,i:1,v:1;    // __cstring
     ld_store_at:l.sec_align,i:2,v:8;    // __data
     ld_store_at:l.sec_align,i:3,v:8;    // __bss
     ld_store_at:l.sec_align,i:4,v:1;    // __proof
+    ld_store_at:l.sec_align,i:5,v:8;    // __ls_ctor（.quad 指针数组）
 
     ls_bit64 oi = 0;
     loop (; oi < objs.n_objs ; ; ;) {
@@ -187,6 +190,11 @@ open ls_bit64 ld_build:(LdLayout *)l64,objs:(MoObjSoA *)objs,syms:(SymSoA *)syms
     ls_bit64 _sz3 = ld_load_at:l.sec_size,i:3;
     ls_store:l,si:3,fileoff:bss_off,size:_sz3;
     dcur = bss_off + ld_load_at:l.sec_size,i:3;
+    // __ls_ctor：紧跟在 bss 后（按 8 对齐）
+    ls_bit64 ctor_off = ld_align_up:dcur,a:8;
+    ls_bit64 _sz5 = ld_load_at:l.sec_size,i:5;
+    ls_store:l,si:5,fileoff:ctor_off,size:_sz5;
+    dcur = ctor_off + ld_load_at:l.sec_size,i:5;
     l.data_size = dcur - data_base;
     l.data_fileoff = data_base;
     l.data_vmaddr = MO_TEXT_VMADDR + data_base;
@@ -200,6 +208,7 @@ open ls_bit64 ld_build:(LdLayout *)l64,objs:(MoObjSoA *)objs,syms:(SymSoA *)syms
     fv[2] = l.data_vmaddr + ((ld_load_at:l.sec_fileoff,i:2) - data_base);
     fv[3] = l.data_vmaddr + ((ld_load_at:l.sec_fileoff,i:3) - data_base);
     fv[4] = tvm + ld_load_at:l.sec_fileoff,i:4;
+    fv[5] = l.data_vmaddr + ((ld_load_at:l.sec_fileoff,i:5) - data_base);
 
     return 1;
 }

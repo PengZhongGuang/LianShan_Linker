@@ -70,6 +70,9 @@ open const ls_bit64 SEC_CSTRING    = 2;
 open const ls_bit64 SEC_DATA       = 3;
 open const ls_bit64 SEC_BSS        = 4;
 open const ls_bit64 SEC_PROOF      = 5;
+// 模块构造器表（__DATA,__ls_ctor）：.quad 函数指针数组，runtime/start.o 的
+//   _start 用 __ls_ctor_begin/__ls_ctor_end 夹住逐个调用（module §1.2.9）
+open const ls_bit64 SEC_CTOR       = 6;
 open const ls_bit64 SEC_UNKNOWN    = 0;
 
 open const ls_bit64 SEG_TEXT       = 1;

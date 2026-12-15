@@ -121,7 +121,7 @@ open ls_bit64 wk_cmds_size:(ls_bit64)n_text_sects{
     ls_bit64 sz = 0;
     sz = sz + MO_SEGCMD64_SIZE;                        // __PAGEZERO
     sz = sz + MO_SEGCMD64_SIZE + n_text_sects * MO_SECT64_SIZE;   // __TEXT
-    sz = sz + MO_SEGCMD64_SIZE + 2 * MO_SECT64_SIZE;   // __DATA
+    sz = sz + MO_SEGCMD64_SIZE + 3 * MO_SECT64_SIZE;   // __DATA (data/bss/ctor)
     sz = sz + MO_SEGCMD64_SIZE;                        // __LINKEDIT
     sz = sz + MO_SYMTAB_CMD_SIZE;                      // 24
 
@@ -459,7 +459,7 @@ open ls_bit64 mo_write_exec:(MoObjSoA *)objs,syms:(SymSoA *)syms,l:(LdLayout *)l
     WkSeg *gd = wk_seg_new:"__DATA";
     wk_seg_fill_vm:gd,vmaddr:l.data_vmaddr,vmsize:data_vmsize;
     wk_seg_fill_file:gd,fileoff:l.data_fileoff,filesize:data_filesize;
-    wk_seg_meta:gd,maxprot:7,initprot:3,nsects:2;
+    wk_seg_meta:gd,maxprot:7,initprot:3,nsects:3;
     wk_seg_cmd:o,g:gd;
     wk_sect_names:o,sectname:"__data",segname:"__DATA";
     ls_bit64 _sa4 = mo_load_at:l.sec_vmaddr,2;
@@ -472,6 +472,13 @@ open ls_bit64 mo_write_exec:(MoObjSoA *)objs,syms:(SymSoA *)syms,l:(LdLayout *)l
     ls_bit64 _ss5 = mo_load_at:l.sec_size,3;
     wk_sect_addr:o,addr:_sa5,size:_ss5,offset:0;
     wk_sect_tail:o,align:3,flags:0x1;    // S_ZEROFILL
+    // __ls_ctor（模块构造器表：普通数据节，紧跟在 __data 内容之后）
+    wk_sect_names:o,sectname:"__ls_ctor",segname:"__DATA";
+    ls_bit64 _sa6 = mo_load_at:l.sec_vmaddr,5;
+    ls_bit64 _ss6 = mo_load_at:l.sec_size,5;
+    ls_bit64 _so6 = mo_load_at:l.sec_fileoff,5;
+    wk_sect_addr:o,addr:_sa6,size:_ss6,offset:_so6;
+    wk_sect_tail:o,align:3,flags:S_REGULAR;
 
     // __LINKEDIT 稍后回填（大小取决于 symtab）
     ls_bit64 le_seg_hdr = o.len;
@@ -573,6 +580,8 @@ open ls_bit64 mo_write_exec:(MoObjSoA *)objs,syms:(SymSoA *)syms,l:(LdLayout *)l
     };
     wk_copy_sect:o,objs:objs,l:l,out_si64:2;     // __data
     o.len = (mo_load_at:l.sec_fileoff,i:2) + mo_load_at:l.sec_size,i:2;
+    wk_copy_sect:o,objs:objs,l:l,out_si64:5;     // __ls_ctor
+    o.len = (mo_load_at:l.sec_fileoff,i:5) + mo_load_at:l.sec_size,i:5;
 
     // 补齐到 symtab
     ls_bit64 pad2_n = symtab_fileoff - o.len;

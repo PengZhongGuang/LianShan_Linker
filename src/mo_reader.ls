@@ -197,6 +197,8 @@ open ls_bit64 mo_sect_kind:(ls_bit64)base,off:(ls_bit64)off{
     ls_bit64 c5 = ls_plat_load1:(base + off + 5);
     // __text
     or (c2 == 116 && c3 == 101 && c4 == 120) { return SEC_TEXT; };      // tex
+    // __lsgdata（连山编译器全局初值镜像节：__ls_globals_base 头 + 各全局变量初值）
+    or (c2 == 108 && c3 == 115 && c4 == 103 && c5 == 100) { return SEC_DATA; };
     // __cstring
     or (c2 == 99 && c3 == 115 && c4 == 116) { return SEC_CSTRING; };    // cst
     // __data (dat a) vs __bss (bss)
@@ -204,6 +206,8 @@ open ls_bit64 mo_sect_kind:(ls_bit64)base,off:(ls_bit64)off{
     or (c2 == 98 && c3 == 115 && c4 == 115) { return SEC_BSS; };        // bss
     // __proof
     or (c2 == 112 && c3 == 114 && c4 == 111) { return SEC_PROOF; };     // pro
+    // __ls_ctor（模块构造器表）
+    or (c2 == 108 && c3 == 115 && c4 == 95 && c5 == 99) { return SEC_CTOR; };   // _ls_c
     return SEC_UNKNOWN;
 }
 
