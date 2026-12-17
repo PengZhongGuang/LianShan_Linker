@@ -33,53 +33,53 @@ open ls_bit64 reloc_apply_one:(ls_bit64)loc,sym_addr:(ls_bit64)sym_addr,addend:(
     // 8 字节
     or (plen == 3) {
         or (rtype == X86_64_RELOC_UNSIGNED) {
-            ls_plat_store64(loc, sym_addr + addend);
+            ls_plat_store64:loc,v:(sym_addr + addend);
             return 1;
         };
         or (rtype == X86_64_RELOC_SIGNED) {
-            ls_plat_store64(loc, sym_addr + addend - loc);
+            ls_plat_store64:loc,v:(sym_addr + addend - loc);
             return 1;
         };
         or (rtype == X86_64_RELOC_BRANCH) {
-            ls_plat_store64(loc, sym_addr + addend - loc);
+            ls_plat_store64:loc,v:(sym_addr + addend - loc);
             return 1;
         };
         or (rtype == X86_64_RELOC_SIGNED_1) {
-            ls_plat_store64(loc, sym_addr + addend - loc - 1);
+            ls_plat_store64:loc,v:(sym_addr + addend - loc - 1);
             return 1;
         };
         or (rtype == X86_64_RELOC_SIGNED_2) {
-            ls_plat_store64(loc, sym_addr + addend - loc - 2);
+            ls_plat_store64:loc,v:(sym_addr + addend - loc - 2);
             return 1;
         };
         or (rtype == X86_64_RELOC_SIGNED_4) {
-            ls_plat_store64(loc, sym_addr + addend - loc - 4);
+            ls_plat_store64:loc,v:(sym_addr + addend - loc - 4);
             return 1;
         };
     };
     // 4 字节
     or (plen == 2) {
         or (rtype == X86_64_RELOC_UNSIGNED) {
-            ls_plat_storeu32(loc, sym_addr + addend);
+            ls_plat_storeu32:loc,v:(sym_addr + addend);
             return 1;
         };
         or (rtype == X86_64_RELOC_SIGNED) {
-            ls_plat_storeu32(loc, sym_addr + addend - loc);
+            ls_plat_storeu32:loc,v:(sym_addr + addend - loc);
             return 1;
         };
         or (rtype == X86_64_RELOC_BRANCH) {
-            ls_plat_storeu32(loc, sym_addr + addend - loc);
+            ls_plat_storeu32:loc,v:(sym_addr + addend - loc);
             return 1;
         };
         or (rtype == X86_64_RELOC_SIGNED_1) {
-            ls_plat_storeu32(loc, sym_addr + addend - loc - 1);
+            ls_plat_storeu32:loc,v:(sym_addr + addend - loc - 1);
             return 1;
         };
     };
     // 2 字节
     or (plen == 1) {
         or (rtype == X86_64_RELOC_UNSIGNED) {
-            ls_plat_storeu16(loc, sym_addr + addend);
+            ls_plat_storeu16:loc,v:(sym_addr + addend);
             return 1;
         };
     };
@@ -131,9 +131,9 @@ open ls_bit64 reloc_raddr:(ls_bit64)buf,off:(ls_bit64)off{
 //   （不与 writer 耦合，writer 按 fileoff 落盘）
 // ------------------------------------------------------------
 open bitGroup RelPatch {
-    ls_bit64 *p_off;      // 输出文件内偏移
-    ls_bit64 *p_val;      // 要写的值（已含 S + A - P）
-    ls_bit64 *p_len;      // 1/2/4/8
+    ls_bit64 p_off;      // 输出文件内偏移
+    ls_bit64 p_val;      // 要写的值（已含 S + A - P）
+    ls_bit64 p_len;      // 1/2/4/8
     ls_bit64 n;
     ls_bit64 cap;
 }
@@ -185,6 +185,32 @@ open ls_bit64 rel_lookup:(MoObjSoA *)objs,syms:(SymSoA *)syms,oi:(ls_bit64)oi,sy
     return sym_find_for_reloc:syms,name_ptr:name_ptr,name_len:name_len,oi:oi,is_ext:sym_ext;
 }
 
+// 算一条 relocation 的 S（符号虚拟地址）
+//   r_ext=1 → 走符号表查找；否则 r_sym 是 1-based 节号（同 .o 内节内重定位）
+//   返回 S；遇未映射节返回 (0-1) 表示错误
+open ls_bit64 rel_sym_addr:(MoObjSoA *)objs,syms:(SymSoA *)syms,l:(LdLayout *)l,oi:(ls_bit64)oi,r_sym:(ls_bit64)r_sym,r_ext:(ls_bit64)r_ext{
+    or (r_ext == 1) {
+        ls_bit64 gidx = rel_lookup:objs,syms:syms,oi:oi,sym_idx:r_sym;
+        or (gidx != (0 - 1)) {
+            return mo_load_at:syms.out_addr,i:gidx;
+        };
+        // 弱引用（runtime 对 libSystem 的 _fork/_execve/_waitpid/_exit）：
+        // 无 dyld 环境解析为 0，调用即崩，但不阻塞链接
+        return 0;
+    };
+    // 节内重定位：r_symbolnum = 节号（1-based）
+    ls_bit64 in_si = r_sym - 1;
+    ls_bit64 in_sect_base = mo_sect_field:objs,obj_idx:oi,si:in_si,field:2;
+    ls_bit64 out_to_sec = mo_load_at:l.in_to_sec,i:(oi * 8 + in_si);
+    or (out_to_sec == (0 - 1)) {
+        mo_rd_print_cstr:"lsld: local reloc to unmapped section\n";
+        return 0 - 1;
+    };
+    ls_bit64 _sv = mo_load_at:l.sec_vmaddr,i:out_to_sec;
+    ls_bit64 _io = mo_load_at:l.in_sec_off,i:(oi * 8 + in_si);
+    return _sv + _io - in_sect_base;
+}
+
 // 应用某 .o 的某节的全部重定位（只算值，写进 RelPatch）
 //   返回 1 成功 / 0 失败
 open ls_bit64 reloc_apply_sect:(MoObjSoA *)objs,syms:(SymSoA *)syms,l:(LdLayout *)l,rl:(RelPatch *)rl,oi:(ls_bit64)oi,si:(ls_bit64)si{
@@ -203,6 +229,8 @@ open ls_bit64 reloc_apply_sect:(MoObjSoA *)objs,syms:(SymSoA *)syms,l:(LdLayout 
 
     ls_bit64 ri = 0;
     loop (; ri < nreloc ; ; ;) {
+        ls_bit64 adv = 1;                  // ★ R3：普通 1 条；SUBTRACTOR 对 2 条
+        ls_bit64 handled = 0;              // ★ R3：SUBTRACTOR 已在分支内 rel_put
         ls_bit64 r_off  = reloff + ri * 8;
         ls_bit64 r_addr = mo_u32:inbuf,off:r_off;
         ls_bit64 r_sym  = reloc_rsymnum:inbuf,off:r_off;
@@ -213,30 +241,8 @@ open ls_bit64 reloc_apply_sect:(MoObjSoA *)objs,syms:(SymSoA *)syms,l:(LdLayout 
         ls_bit64 loc_va = out_sect_vmaddr + in_off + r_addr;
         ls_bit64 loc_off = out_base_fileoff + in_off + r_addr;
 
-        ls_bit64 sym_addr = 0;
-        or (r_ext == 1) {
-            ls_bit64 gidx = rel_lookup:objs,syms:syms,oi:oi,sym_idx:r_sym;
-            or (gidx != (0 - 1)) {
-                sym_addr = mo_load_at:syms.out_addr,i:gidx;
-            };
-            or (gidx == (0 - 1)) {
-                // 弱引用（runtime 对 libSystem 的 _fork/_execve/_waitpid/_exit）：
-                // 无 dyld 环境解析为 0，调用即崩，但不阻塞链接
-                sym_addr = 0;
-            };
-        } or (1) {
-            // 节内重定位：r_symbolnum = 节号（1-based）
-            ls_bit64 in_si = r_sym - 1;
-            ls_bit64 in_sect_base = mo_sect_field:objs,obj_idx:oi,si:in_si,field:2;
-            ls_bit64 out_to_sec = mo_load_at:l.in_to_sec,i:(oi * 8 + in_si);
-            or (out_to_sec == (0 - 1)) {
-                mo_rd_print_cstr:"lsld: local reloc to unmapped section\n";
-                return 0;
-            };
-            ls_bit64 _sv = mo_load_at:l.sec_vmaddr,i:out_to_sec;
-            ls_bit64 _io = mo_load_at:l.in_sec_off,i:(oi * 8 + in_si);
-            sym_addr = _sv + _io - in_sect_base;
-        };
+        ls_bit64 sym_addr = rel_sym_addr:objs,syms:syms,l:l,oi:oi,r_sym:r_sym,r_ext:r_ext;
+        or (sym_addr == (0 - 1)) { return 0; };
 
         // 加数 A：取输入 .o 里该位置的原始字节
         ls_bit64 in_pos = in_sec_off + r_addr;
@@ -245,39 +251,67 @@ open ls_bit64 reloc_apply_sect:(MoObjSoA *)objs,syms:(SymSoA *)syms,l:(LdLayout 
         or (r_len == 2) { addend = mo_u32:inbuf,off:in_pos; };
         or (r_len == 3) { addend = mo_u64:inbuf,off:in_pos; };
 
-        // 计算写入值
-        or (r_type != X86_64_RELOC_UNSIGNED && r_type != X86_64_RELOC_SIGNED &&
-            r_type != X86_64_RELOC_BRANCH && r_type != X86_64_RELOC_SIGNED_1 &&
-            r_type != X86_64_RELOC_SIGNED_2 && r_type != X86_64_RELOC_SIGNED_4) {
-            mo_rd_print_cstr:"lsld: bad reloc type=";
-            mo_rd_print_int:r_type;
-            mo_rd_print_cstr:" len=";
-            mo_rd_print_int:r_len;
-            mo_rd_print_cstr:" ext=";
-            mo_rd_print_int:r_ext;
-            mo_rd_print_cstr:" sym=";
-            mo_rd_print_int:r_sym;
-            mo_rd_print_cstr:" oi=";
-            mo_rd_print_int:oi;
-            mo_rd_print_cstr:" si=";
-            mo_rd_print_int:si;
-            mo_rd_print_cstr:"\n";
-            return 0;
+        // ★ 2026-12-17（R3）SUBTRACTOR 配对：clang 约定「同地址、SUBTRACTOR 在前、
+        //   UNSIGNED 在后」→ 值 = S(UNSIGNED) - S(SUBTRACTOR) + addend。
+        or (r_type == X86_64_RELOC_SUBTRACTOR) {
+            or (ri + 1 >= nreloc) {
+                mo_rd_print_cstr:"lsld: SUBTRACTOR without pair\n";
+                return 0;
+            };
+            ls_bit64 r2_off  = reloff + (ri + 1) * 8;
+            ls_bit64 r2_addr = mo_u32:inbuf,off:r2_off;
+            ls_bit64 r2_type = reloc_rtype:inbuf,off:r2_off;
+            ls_bit64 r2_sym  = reloc_rsymnum:inbuf,off:r2_off;
+            ls_bit64 r2_ext  = reloc_rextern:inbuf,off:r2_off;
+            or (r2_type != X86_64_RELOC_UNSIGNED || r2_addr != r_addr) {
+                mo_rd_print_cstr:"lsld: SUBTRACTOR pair must be UNSIGNED same addr\n";
+                return 0;
+            };
+            ls_bit64 s2 = rel_sym_addr:objs,syms:syms,l:l,oi:oi,r_sym:r2_sym,r_ext:r2_ext;
+            or (s2 == (0 - 1)) { return 0; };
+            ls_bit64 dval = s2 - sym_addr + addend;
+            ls_bit64 dplen = 8;
+            or (r_len == 1) { dplen = 2; };
+            or (r_len == 2) { dplen = 4; };
+            or ((rel_put:rl,off:loc_off,val:dval,len:dplen) == 0) { return 0; };
+            adv = 2;
+            handled = 1;
         };
-        ls_bit64 val = sym_addr + addend;
-        // pcrel：val = S + A - P，P = 下一条指令地址 = loc_va + 4
-        or (r_type == X86_64_RELOC_SIGNED)     { val = sym_addr + addend - loc_va - 4; };
-        or (r_type == X86_64_RELOC_BRANCH)     { val = sym_addr + addend - loc_va - 4; };
-        or (r_type == X86_64_RELOC_SIGNED_1)   { val = sym_addr + addend - loc_va - 1; };
-        or (r_type == X86_64_RELOC_SIGNED_2)   { val = sym_addr + addend - loc_va - 2; };
-        or (r_type == X86_64_RELOC_SIGNED_4)   { val = sym_addr + addend - loc_va - 4; };
+        // 计算写入值（handled==1 时 SUBTRACTOR 已处理完，跳过）
+        or (handled == 0) {
+            or (r_type != X86_64_RELOC_UNSIGNED && r_type != X86_64_RELOC_SIGNED &&
+                r_type != X86_64_RELOC_BRANCH && r_type != X86_64_RELOC_SIGNED_1 &&
+                r_type != X86_64_RELOC_SIGNED_2 && r_type != X86_64_RELOC_SIGNED_4) {
+                mo_rd_print_cstr:"lsld: bad reloc type=";
+                mo_rd_print_int:r_type;
+                mo_rd_print_cstr:" len=";
+                mo_rd_print_int:r_len;
+                mo_rd_print_cstr:" ext=";
+                mo_rd_print_int:r_ext;
+                mo_rd_print_cstr:" sym=";
+                mo_rd_print_int:r_sym;
+                mo_rd_print_cstr:" oi=";
+                mo_rd_print_int:oi;
+                mo_rd_print_cstr:" si=";
+                mo_rd_print_int:si;
+                mo_rd_print_cstr:"\n";
+                return 0;
+            };
+            ls_bit64 val = sym_addr + addend;
+            // pcrel：val = S + A - P，P = 下一条指令地址 = loc_va + 4
+            or (r_type == X86_64_RELOC_SIGNED)     { val = sym_addr + addend - loc_va - 4; };
+            or (r_type == X86_64_RELOC_BRANCH)     { val = sym_addr + addend - loc_va - 4; };
+            or (r_type == X86_64_RELOC_SIGNED_1)   { val = sym_addr + addend - loc_va - 1; };
+            or (r_type == X86_64_RELOC_SIGNED_2)   { val = sym_addr + addend - loc_va - 2; };
+            or (r_type == X86_64_RELOC_SIGNED_4)   { val = sym_addr + addend - loc_va - 4; };
 
-        ls_bit64 plen = 1;
-        or (r_len == 1) { plen = 2; };
-        or (r_len == 2) { plen = 4; };
-        or (r_len == 3) { plen = 8; };
-        or ((rel_put:rl,off:loc_off,val:val,len:plen) == 0) { return 0; };
-        ri = ri + 1;
+            ls_bit64 plen = 1;
+            or (r_len == 1) { plen = 2; };
+            or (r_len == 2) { plen = 4; };
+            or (r_len == 3) { plen = 8; };
+            or ((rel_put:rl,off:loc_off,val:val,len:plen) == 0) { return 0; };
+        };
+        ri = ri + adv;
     };
     return 1;
 }

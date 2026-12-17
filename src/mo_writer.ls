@@ -70,7 +70,7 @@ open ls_bit64 wk_put8:(WkOut *)o,v64:(ls_bit64)v64{
 
 // 写 16 字节定长名（不足补 0）
 //   坑：函数内反复读写 o.len 会被编译器缓存 → 用局部计数，最后一次性写回
-open ls_bit64 wk_put_name:(WkOut *)o,s64:(ls_bit64)s64,n64:(ls_bit64)n64{
+open ls_bit64 wk_put_name:(WkOut *)o,s64:(ls_bit8 *)s64,n64:(ls_bit64)n64{
     // 写 16 字节定长名：从 s 复制到遇到 \0 为止，其余补 0
     //   坑：字符串字面量在内存里是连续存放的，不能简单按 n 读完
     //       → 逐字节检查 \0，最多 16 字节
@@ -146,12 +146,11 @@ open bitGroup WkSeg {
     ls_bit64 flags;
 }
 
-open ls_bit64 wk_seg_cmd:(WkOut *)o2,g:(WkSeg *)g{
+open ls_bit64 wk_seg_cmd:(WkOut *)o,g:(WkSeg *)g{
     // ⚠ 编译器坑（2026-11-07 实测）：
     //   指针 + 大立即数偏移（如 bufptr+672）会被折叠成错地址；
     //   但 bufptr + 变量 + 小偏移 正常。
     //   → 所有偏移都走变量累加，不做常量折叠。
-    WkOut *o = o2;
     ls_bit64 v_name  = g.name;
     ls_bit64 v_vm    = g.vmaddr;
     ls_bit64 v_vs    = g.vmsize;
@@ -166,8 +165,8 @@ open ls_bit64 wk_seg_cmd:(WkOut *)o2,g:(WkSeg *)g{
     ls_bit64 base = o.len;
     ls_bit64 cmd_sz = MO_SEGCMD64_SIZE + v_ns * MO_SECT64_SIZE;
 
-    ls_plat_storeu32(base + bufptr, LC_SEGMENT_64);
-    ls_plat_storeu32(base + 4 + bufptr, cmd_sz);
+    ls_plat_storeu32:(base + bufptr),v:LC_SEGMENT_64;
+    ls_plat_storeu32:(base + 4 + bufptr),v:cmd_sz;
     ls_bit64 nm_stop = 0;
     loop (ls_bit64 i = 0; i < 16 ; i = i + 1; ;) {
         ls_bit64 ch = 0;
@@ -181,15 +180,15 @@ open ls_bit64 wk_seg_cmd:(WkOut *)o2,g:(WkSeg *)g{
     ls_plat_storeu64:(base + 32 + bufptr),v:v_vs;
     ls_plat_storeu64:(base + 40 + bufptr),v:v_fo;
     ls_plat_storeu64:(base + 48 + bufptr),v:v_fs;
-    ls_plat_storeu32(base + 56 + bufptr, v_max);
-    ls_plat_storeu32(base + 60 + bufptr, v_init);
-    ls_plat_storeu32(base + 64 + bufptr, v_ns);
-    ls_plat_storeu32(base + 68 + bufptr, v_flags);
+    ls_plat_storeu32:(base + 56 + bufptr),v:v_max;
+    ls_plat_storeu32:(base + 60 + bufptr),v:v_init;
+    ls_plat_storeu32:(base + 64 + bufptr),v:v_ns;
+    ls_plat_storeu32:(base + 68 + bufptr),v:v_flags;
     o.len = base + 72;
     return 0;
 }
 
-open WkSeg *wk_seg_new:(ls_bit64)name{
+open WkSeg *wk_seg_new:(ls_bit8 *)name{
     WkSeg *g = mo_rd_grow_one:128;
     g.name = name;
     g.vmaddr = 0; g.vmsize = 0; g.fileoff = 0; g.filesize = 0;
@@ -222,7 +221,7 @@ open ls_bit64 wk_seg_meta:(WkSeg *)g,maxprot:(ls_bit64)maxprot,initprot:(ls_bit6
 
 // 写节头（80 字节）
 // ⚠ 参数上限 5 个 → 拆成 3 个小函数（名字 / 地址 / 尾部）
-open ls_bit64 wk_sect_names:(WkOut *)o,sectname:(ls_bit64)sectname,segname:(ls_bit64)segname{
+open ls_bit64 wk_sect_names:(WkOut *)o,sectname:(ls_bit8 *)sectname,segname:(ls_bit8 *)segname{
     wk_put_name:o,s64:sectname,n64:16;
     wk_put_name:o,s64:segname,n64:16;
     return 0;
@@ -266,8 +265,7 @@ open ls_bit64 wk_name_seg:(ls_bit64)i{
 }
 
 // 把一节的内容写进输出（从各 .o 拷）
-open ls_bit64 wk_copy_sect:(WkOut *)o64,objs:(MoObjSoA *)objs,l:(LdLayout *)l,out_si64:(ls_bit64)out_si64{
-    WkOut *o = o64;
+open ls_bit64 wk_copy_sect:(WkOut *)o,objs:(MoObjSoA *)objs,l:(LdLayout *)l,out_si64:(ls_bit64)out_si64{
     ls_bit64 out_si = out_si64;
     loop (ls_bit64 oi = 0; oi < objs.n_objs ; oi = oi + 1; ;) {
         loop (ls_bit64 si = 0; si < mo_load_at:objs.n_sects,i:oi; si = si + 1; ;) {
@@ -301,9 +299,9 @@ open ls_bit64 wk_apply_patches:(WkOut *)o,rl:(RelPatch *)rl{
         ls_bit64 off = mo_load_at:rl.p_off,i:i;
         ls_bit64 val = mo_load_at:rl.p_val,i:i;
         ls_bit64 len = mo_load_at:rl.p_len,i:i;
-        or (len == 8) { ls_plat_store64(o.ptr + off, val); };
-        or (len == 4) { ls_plat_storeu32(o.ptr + off, val); };
-        or (len == 2) { ls_plat_storeu16(o.ptr + off, val); };
+        or (len == 8) { ls_plat_store64:(o.ptr + off),v:val; };
+        or (len == 4) { ls_plat_storeu32:(o.ptr + off),v:val; };
+        or (len == 2) { ls_plat_storeu16:(o.ptr + off),v:val; };
         or (len == 1) { ls_plat_store1:(o.ptr + off),v:(val & 255); };
         i = i + 1;
     };
@@ -350,13 +348,14 @@ open ls_bit64 wk_put_nlist:(WkOut *)o,strx:(ls_bit64)strx,ntype:(ls_bit64)ntype,
 }
 
 // 写 symtab（nlist_64 数组）+ strtab，返回 symtab 起始偏移写在 out_symoff 指针里
-open ls_bit64 wk_write_symtab:(WkOut *)o,syms:(SymSoA *)syms,str_base_fileoff:(ls_bit64)str_base_fileoff{
+open ls_bit64 wk_write_symtab:(WkOut *)o,syms:(SymSoA *)syms,str_base_fileoff:(ls_bit64)unused_sbf{
     // 1. 先写 nlist 数组（占位），strtab 在它后面
     ls_bit64 nsyms = syms.n_syms;
     ls_bit64 nl_base = o.len;
     ls_bit64 i = 0;
     loop (; i < nsyms ; ; ;) {
-        wk_put_nlist:o,strx:0,ntype:(N_SECT | N_EXT),nsect:1,nvalue:0;
+        ls_bit64 nt0 = N_SECT | N_EXT;
+        wk_put_nlist:o,strx:0,ntype:nt0,nsect:1,nvalue:0;
         i = i + 1;
     };
 
@@ -487,8 +486,8 @@ open ls_bit64 mo_write_exec:(MoObjSoA *)objs,syms:(SymSoA *)syms,l:(LdLayout *)l
     ls_bit64 le_base = o.len;
     ls_bit64 le_p = o.ptr + le_base;
     ls_bit64 le_cmd_sz = MO_SEGCMD64_SIZE;
-    ls_plat_storeu32(le_p, LC_SEGMENT_64);
-    ls_plat_storeu32(le_p + 4, le_cmd_sz);
+    ls_plat_storeu32:le_p,v:LC_SEGMENT_64;
+    ls_plat_storeu32:(le_p + 4),v:le_cmd_sz;
     ls_plat_store1:(le_p + 8),v:95;   ls_plat_store1:(le_p + 9),v:95;
     ls_plat_store1:(le_p + 10),v:76;  ls_plat_store1:(le_p + 11),v:73;
     ls_plat_store1:(le_p + 12),v:78;  ls_plat_store1:(le_p + 13),v:75;
@@ -515,10 +514,10 @@ open ls_bit64 mo_write_exec:(MoObjSoA *)objs,syms:(SymSoA *)syms,l:(LdLayout *)l
     loop (zj = 0; zj < 8 ; zj = zj + 1; ;) {
         ls_plat_store1:(le_p + 40 + zj),v:((tmp >> (zj * 8)) & 255);
     };
-    ls_plat_storeu32(le_p + 56, 7);
-    ls_plat_storeu32(le_p + 60, 1);
-    ls_plat_storeu32(le_p + 64, 0);
-    ls_plat_storeu32(le_p + 68, 0);
+    ls_plat_storeu32:(le_p + 56),v:7;
+    ls_plat_storeu32:(le_p + 60),v:1;
+    ls_plat_storeu32:(le_p + 64),v:0;
+    ls_plat_storeu32:(le_p + 68),v:0;
     o.len = le_base + 72;
 
     // ===== 5. LC_SYMTAB =====
@@ -650,9 +649,8 @@ open ls_bit64 mo_write_exec:(MoObjSoA *)objs,syms:(SymSoA *)syms,l:(LdLayout *)l
     return 1;
 }
 
-open ls_bit64 wk_patch8:(WkOut *)o64,at64:(ls_bit64)at64,v64:(ls_bit64)v64{
+open ls_bit64 wk_patch8:(WkOut *)o,at64:(ls_bit64)at64,v64:(ls_bit64)v64{
     // 坑：变量位移量（v >> (k*8)）会算错 → 显式拆 8 个字节
-    WkOut *o = o64;
     ls_bit64 at = at64;
     ls_bit64 v = v64;
     ls_bit64 bp = o.ptr + at;

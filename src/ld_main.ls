@@ -98,7 +98,8 @@ open ls_bit64 lsld_main:(ls_bit64)argc,argv:(ls_bit64)argv,envp:(ls_bit64)envp{
 
     LdOptions *opt = ld_opts_new:;
     // 坑：4 参包装函数会被编译器错误内联（i 初值丢失）→ 直接调 body
-    ld_parse_body:opt,argc:argc,argv:argv,i0:1;
+    ls_bit64 opt_addr = opt;
+    ld_parse_body:opt_addr,argc:argc,argv:argv,i0:1;
 
     or (opt.n_inputs == 0) {
         mo_rd_print_cstr:"usage: lsld <obj...> -o <out> [-v]\n";
@@ -134,11 +135,12 @@ open ls_bit64 lsld_main:(ls_bit64)argc,argv:(ls_bit64)argv,envp:(ls_bit64)envp{
     };
 
     // 3. 找入口 _start
-    ls_bit64 start_idx = sym_find_defined:syms,name_ptr:"_start",name_len:6;
+    ls_bit64 _sname = "_start";
+    ls_bit64 start_idx = sym_find_defined:syms,name_ptr:_sname,name_len:6;
     or (opt.verbose == 1) {
         mo_rd_print_cstr:"lsld: start_idx=";
         mo_rd_print_int:start_idx;
-        mo_rd_print:"\n",n:1;
+        mo_rd_print_cstr:"\n";
     };
     or (start_idx == (0 - 1)) {
         mo_rd_print_cstr:"lsld: no _start\n";
@@ -161,9 +163,9 @@ open ls_bit64 lsld_main:(ls_bit64)argc,argv:(ls_bit64)argv,envp:(ls_bit64)envp{
     or (opt.verbose == 1) {
         mo_rd_print_cstr:"lsld: start_addr=";
         mo_rd_print_int:start_addr;
-        mo_rd_print:" entry_off=",n:10;
+        mo_rd_print_cstr:" entry_off=";
         mo_rd_print_int:l.entry_off;
-        mo_rd_print:"\n",n:1;
+        mo_rd_print_cstr:"\n";
     };
 
     // 6.5 重定位规划
@@ -186,7 +188,7 @@ open ls_bit64 lsld_main:(ls_bit64)argc,argv:(ls_bit64)argv,envp:(ls_bit64)envp{
         or (opt.verbose == 1) {
             mo_rd_print_cstr:"lsld: wrote ";
             mo_rd_print:opt.out_ptr,n:opt.out_len;
-            mo_rd_print:"\n",n:1;
+            mo_rd_print_cstr:"\n";
         };
         return 0;
     };

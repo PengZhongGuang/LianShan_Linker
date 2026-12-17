@@ -14,15 +14,15 @@ import ls_platform;
 
 
 open bitGroup SymSoA {
-    ls_bit64 *name_ptr;
-    ls_bit64 *name_len;
-    ls_bit64 *kind;          // 0=undef 1=global defined 2=local
-    ls_bit64 *obj_idx;
-    ls_bit64 *sect;          // 输出节序号（1-based，0=none）
-    ls_bit64 *value;         // 节内偏移
-    ls_bit64 *out_addr;      // 链接后虚拟地址
-    ls_bit64 *out_sec;       // 输出节号（1-based，0=未定义）
-    ls_bit64 *out_ext;       // 1=外部符号(N_EXT) 0=本地符号
+    ls_bit64 name_ptr;
+    ls_bit64 name_len;
+    ls_bit64 kind;          // 0=undef 1=global defined 2=local
+    ls_bit64 obj_idx;
+    ls_bit64 sect;          // 输出节序号（1-based，0=none）
+    ls_bit64 value;         // 节内偏移
+    ls_bit64 out_addr;      // 链接后虚拟地址
+    ls_bit64 out_sec;       // 输出节号（1-based，0=未定义）
+    ls_bit64 out_ext;       // 1=外部符号(N_EXT) 0=本地符号
     ls_bit64 n_syms;
     ls_bit64 cap_syms;
 }
@@ -101,13 +101,13 @@ open SymSoA *sym_new:(){
 open ls_bit64 sym_insert:(SymSoA *)syms,name_ptr:(ls_bit64)name_ptr,name_len:(ls_bit64)name_len,kind:(ls_bit64)kind,obj_idx:(ls_bit64)obj_idx{
     ss_ensure_cap:syms;
     ls_bit64 idx = syms.n_syms;
-    ls_bit64 *np[] = syms.name_ptr;  np[idx] = name_ptr;
-    ls_bit64 *nl[] = syms.name_len;  nl[idx] = name_len;
-    ls_bit64 *kd[] = syms.kind;      kd[idx] = kind;
-    ls_bit64 *oi[] = syms.obj_idx;   oi[idx] = obj_idx;
-    ls_bit64 *sc[] = syms.sect;      sc[idx] = 0;
-    ls_bit64 *vl[] = syms.value;     vl[idx] = 0;
-    ls_bit64 *oa[] = syms.out_addr;  oa[idx] = 0;
+    ss_store_at:syms.name_ptr,i:idx,v:name_ptr;
+    ss_store_at:syms.name_len,i:idx,v:name_len;
+    ss_store_at:syms.kind,i:idx,v:kind;
+    ss_store_at:syms.obj_idx,i:idx,v:obj_idx;
+    ss_store_at:syms.sect,i:idx,v:0;
+    ss_store_at:syms.value,i:idx,v:0;
+    ss_store_at:syms.out_addr,i:idx,v:0;
     syms.n_syms = idx + 1;
     return idx;
 }
@@ -185,14 +185,10 @@ open ls_bit64 sym_find_for_reloc:(SymSoA *)syms,name_ptr:(ls_bit64)name_ptr,name
 open ls_bit64 sym_merge_all:(MoObjSoA *)objs,syms:(SymSoA *)syms{
     ls_bit64 oi = 0;
     loop (; oi < objs.n_objs ; ; ;) {
-        ls_bit64 *bp[] = objs.bytes;
-        ls_bit64 buf = bp[oi];
-        ls_bit64 *so[] = objs.symoff;
-        ls_bit64 *sn[] = objs.nsyms;
-        ls_bit64 *st[] = objs.stroff;
-        ls_bit64 symoff = so[oi];
-        ls_bit64 nsyms  = sn[oi];
-        ls_bit64 stroff = st[oi];
+        ls_bit64 buf = ls_plat_loadu64:(objs.bytes + oi * 8);
+        ls_bit64 symoff = ls_plat_loadu64:(objs.symoff + oi * 8);
+        ls_bit64 nsyms  = ls_plat_loadu64:(objs.nsyms + oi * 8);
+        ls_bit64 stroff = ls_plat_loadu64:(objs.stroff + oi * 8);
 
         ls_bit64 si = 0;
         loop (; si < nsyms ; ; ;) {

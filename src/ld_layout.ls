@@ -16,17 +16,17 @@ import ls_platform;
 open const ls_bit64 LD_SEC_NONE = 0xFFFFFFFFFFFFFFFF;   // 无输出节（用 == 比较，不用 >=）
 
 open bitGroup LdLayout {
-    ls_bit64 *sec_kind;      // 输出节 kind（SEC_TEXT 等）
-    ls_bit64 *sec_fileoff;   // 输出文件内偏移
-    ls_bit64 *sec_vmaddr;
-    ls_bit64 *sec_size;
-    ls_bit64 *sec_align;     // 2^align
+    ls_bit64 sec_kind;      // 输出节 kind（SEC_TEXT 等）
+    ls_bit64 sec_fileoff;   // 输出文件内偏移
+    ls_bit64 sec_vmaddr;
+    ls_bit64 sec_size;
+    ls_bit64 sec_align;     // 2^align
     ls_bit64 n_secs;
 
     // 输入节 → 输出节映射
     // 索引 = obj_idx * 8 + si（每 obj 最多 8 节）
-    ls_bit64 *in_to_sec;     // 输出节下标
-    ls_bit64 *in_sec_off;    // 在输出节内的偏移
+    ls_bit64 in_to_sec;     // 输出节下标
+    ls_bit64 in_sec_off;    // 在输出节内的偏移
     ls_bit64 n_in_secs;
 
     ls_bit64 text_fileoff;   // __TEXT 文件起点（=0）
@@ -107,8 +107,7 @@ open LdLayout *ld_new:(){
 // 主流程：给每节算 size / fileoff / vmaddr
 //   返回 1 成功
 // ------------------------------------------------------------
-open ls_bit64 ld_build:(LdLayout *)l64,objs:(MoObjSoA *)objs,syms:(SymSoA *)syms{
-    LdLayout *l = l64;
+open ls_bit64 ld_build:(LdLayout *)l,objs:(MoObjSoA *)objs,syms:(SymSoA *)syms{
     // 1. 累加每节 size（先算 size 再排偏移）
     ld_store_at:l.sec_size,i:0,v:0;
     ld_store_at:l.sec_size,i:1,v:0;
@@ -202,13 +201,24 @@ open ls_bit64 ld_build:(LdLayout *)l64,objs:(MoObjSoA *)objs,syms:(SymSoA *)syms
     // __TEXT vmaddr = MO_TEXT_VMADDR（fileoff 0 映射到 0x100000000）
     // 填每节 vmaddr
     ls_bit64 tvm = MO_TEXT_VMADDR;
-    ls_bit64 *fv[] = l.sec_vmaddr;
-    fv[0] = tvm + ld_load_at:l.sec_fileoff,i:0;
-    fv[1] = tvm + ld_load_at:l.sec_fileoff,i:1;
-    fv[2] = l.data_vmaddr + ((ld_load_at:l.sec_fileoff,i:2) - data_base);
-    fv[3] = l.data_vmaddr + ((ld_load_at:l.sec_fileoff,i:3) - data_base);
-    fv[4] = tvm + ld_load_at:l.sec_fileoff,i:4;
-    fv[5] = l.data_vmaddr + ((ld_load_at:l.sec_fileoff,i:5) - data_base);
+    ls_bit64 fo0 = ld_load_at:l.sec_fileoff,i:0;
+    ls_bit64 fo1 = ld_load_at:l.sec_fileoff,i:1;
+    ls_bit64 fo2 = ld_load_at:l.sec_fileoff,i:2;
+    ls_bit64 fo3 = ld_load_at:l.sec_fileoff,i:3;
+    ls_bit64 fo4 = ld_load_at:l.sec_fileoff,i:4;
+    ls_bit64 fo5 = ld_load_at:l.sec_fileoff,i:5;
+    ls_bit64 vm0 = tvm + fo0;
+    ls_bit64 vm1 = tvm + fo1;
+    ls_bit64 vm2 = l.data_vmaddr + (fo2 - data_base);
+    ls_bit64 vm3 = l.data_vmaddr + (fo3 - data_base);
+    ls_bit64 vm4 = tvm + fo4;
+    ls_bit64 vm5 = l.data_vmaddr + (fo5 - data_base);
+    ld_store_at:l.sec_vmaddr,i:0,v:vm0;
+    ld_store_at:l.sec_vmaddr,i:1,v:vm1;
+    ld_store_at:l.sec_vmaddr,i:2,v:vm2;
+    ld_store_at:l.sec_vmaddr,i:3,v:vm3;
+    ld_store_at:l.sec_vmaddr,i:4,v:vm4;
+    ld_store_at:l.sec_vmaddr,i:5,v:vm5;
 
     return 1;
 }

@@ -16,7 +16,7 @@ extern ls_bit64 ls_read:(ls_bit64)fd,buf:(ls_bit64)buf,n:(ls_bit64)n;
 extern ls_bit64 ls_print_str_fd:(ls_bit64)fd,p:(ls_bit64)p,n:(ls_bit64)n;
 extern ls_bit64 ls_close:(ls_bit64)fd;
 extern ls_bit64 ls_print_str:(ls_bit64)p,n:(ls_bit64)n;
-extern ls_bit64 ls_emit_print_str:(ls_bit64)s;
+extern ls_bit64 ls_emit_print_str:(ls_bit8*)s_ptr;
 extern ls_bit64 ls_alloc:(ls_bit64)n;
 extern ls_bit64 ls_print_int:(ls_bit64)v;
 extern ls_bit64 ls_strlen:(ls_bit64)s;
@@ -28,18 +28,18 @@ extern ls_bit64 ls_arena_init:(ls_bit64)n;
 // 输入对象池
 // ------------------------------------------------------------
 open bitGroup MoObjSoA {
-    ls_bit64 *path_ptr;
-    ls_bit64 *path_len;
-    ls_bit64 *bytes;         // 整个 .o 的 arena 副本
-    ls_bit64 *size;
-    ls_bit64 *ncmds;
-    ls_bit64 *cmds_off;
-    ls_bit64 *symoff;
-    ls_bit64 *nsyms;
-    ls_bit64 *stroff;
-    ls_bit64 *strsize;
-    ls_bit64 *n_sects;       // 本 .o 内 __TEXT/__DATA 节数
-    ls_bit64 *sect_blk;      // 每 obj 一块 64*8，存：kind/offset/addr/size/reloff/nreloc/align/flags
+    ls_bit64 path_ptr;
+    ls_bit64 path_len;
+    ls_bit64 bytes;         // 整个 .o 的 arena 副本
+    ls_bit64 size;
+    ls_bit64 ncmds;
+    ls_bit64 cmds_off;
+    ls_bit64 symoff;
+    ls_bit64 nsyms;
+    ls_bit64 stroff;
+    ls_bit64 strsize;
+    ls_bit64 n_sects;       // 本 .o 内 __TEXT/__DATA 节数
+    ls_bit64 sect_blk;      // 每 obj 一块 64*8，存：kind/offset/addr/size/reloff/nreloc/align/flags
     ls_bit64 n_objs;
     ls_bit64 cap_objs;
 }
@@ -259,7 +259,6 @@ open ls_bit64 mo_parse_one:(MoObjSoA *)objs,idx:(ls_bit64)idx,buf:(ls_bit64)buf,
 
     // 4. 遍历 load commands：找 LC_SEGMENT_64 / LC_SYMTAB
     ls_bit64 sect_blk = mo_rd_grow_one:(64 * 8);   // 每 obj 最多 8 节 × 8 字段
-    ls_bit64 *sbp[] = sect_blk;
     ls_bit64 n_sects = 0;
     ls_bit64 symoff = 0;
     ls_bit64 nsyms = 0;
@@ -336,7 +335,7 @@ open ls_bit64 mo_read_obj:(MoObjSoA *)objs,path_ptr:(ls_bit64)path_ptr,path_len:
     or (fd < 0) {
         ls_emit_print_str:"lsld: cannot open ";
         ls_print_str:path_ptr,n:path_len;
-        ls_print_str:"\n",n:1;
+        ls_emit_print_str:"\n";
         return 0;
     };
     // 按文件实际大小分配（1MB 大块会让 arena 碎片化，且多文件时互相挤压）
@@ -456,14 +455,13 @@ open ls_bit64 mo_read_archive:(MoObjSoA *)objs,buf:(ls_bit64)buf,n:(ls_bit64)n,p
 // 读本 .o 第 si 节的字段（kind/off/addr/size/reloff/nreloc/align）
 // ------------------------------------------------------------
 open ls_bit64 mo_sect_field:(MoObjSoA *)objs,obj_idx:(ls_bit64)obj_idx,si:(ls_bit64)si,field:(ls_bit64)field{
-    ls_bit64 *sb1[] = objs.sect_blk;
-    ls_bit64 base = sb1[obj_idx];
+    ls_bit64 base = ls_plat_loadu64:(objs.sect_blk + obj_idx * 8);
     return mo_load_at:base,i:(si * 8 + field);
 }
 
 // 打印转发（供其它模块使用；避免各模块重复 extern 触发返回类型歧义）
 open ls_bit64 mo_rd_print:(ls_bit64)p,n:(ls_bit64)n{ return ls_print_str:p,n:n; }
-open ls_bit64 mo_rd_print_cstr:(ls_bit64)s{ return ls_emit_print_str:s; }
+open ls_bit64 mo_rd_print_cstr:(ls_bit8 *)s{ ls_bit64 p = s; ls_bit64 n = ls_plat_strlen:p; return ls_print_str:p,n:n; }
 open ls_bit64 mo_rd_print_int:(ls_bit64)v{ return ls_print_int:v; }
 open ls_bit64 mo_rd_write:(ls_bit64)fd,buf:(ls_bit64)buf,n:(ls_bit64)n{ return ls_print_str_fd:fd,p:buf,n:n; }
 open ls_bit64 mo_rd_strlen:(ls_bit64)s{ return ls_strlen:s; }
