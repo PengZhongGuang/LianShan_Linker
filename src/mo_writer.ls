@@ -13,6 +13,7 @@ import mo_symtab;
 import ld_layout;
 import mo_reloc;
 
+
 open const ls_bit64 WK_OK    = 0;
 open const ls_bit64 WK_ERR   = 1;
 
@@ -113,7 +114,7 @@ open ls_bit64 wk_put_header:(WkOut *)o,cputype64:(ls_bit64)cputype64,ncmds64:(ls
 //   ncmds = 7
 // ============================================================
 
-open const ls_bit64 WK_NCMDS = 7;   // PAGEZERO TEXT DATA LINKEDIT SYMTAB BUILDVER UNIXTHREAD
+open const ls_bit64 WK_NCMDS = 8;   // PAGEZERO TEXT DATA LSLIB LINKEDIT SYMTAB BUILDVER UNIXTHREAD
 
 // 载入命令区总大小
 //   MO_BUILDVER_CMD_SIZE(24) 不够：platform/minos/sdk/ntools 之后 otool 按 32 读
@@ -122,6 +123,7 @@ open ls_bit64 wk_cmds_size:(ls_bit64)n_text_sects{
     sz = sz + MO_SEGCMD64_SIZE;                        // __PAGEZERO
     sz = sz + MO_SEGCMD64_SIZE + n_text_sects * MO_SECT64_SIZE;   // __TEXT
     sz = sz + MO_SEGCMD64_SIZE + 3 * MO_SECT64_SIZE;   // __DATA (data/bss/ctor)
+    sz = sz + MO_SEGCMD64_SIZE;                        // __LSLIB 镜像段（G1b）
     sz = sz + MO_SEGCMD64_SIZE;                        // __LINKEDIT
     sz = sz + MO_SYMTAB_CMD_SIZE;                      // 24
 
@@ -398,8 +400,12 @@ open ls_bit64 mo_write_exec:(MoObjSoA *)objs,syms:(SymSoA *)syms,l:(LdLayout *)l
 
     // 符号表放在 __LINKEDIT（文件末尾）
     // 坑：__LINKEDIT 的 fileoff 必须页对齐，否则内核加载失败（SIGKILL 无日志）
-    ls_bit64 symtab_fileoff = l.data_fileoff + l.data_size;
-    symtab_fileoff = (symtab_fileoff + MO_PAGE_SIZE - 1) & (0 - MO_PAGE_SIZE);
+    // G1b（2026-12-18）：有 .lslib 镜像时，镜像排在 __DATA 与 __LINKEDIT 之间
+    ls_bit64 img_size = l.img_size;
+    ls_bit64 img_size_pg = (img_size + MO_PAGE_SIZE - 1) & (0 - MO_PAGE_SIZE);
+    ls_bit64 img_fileoff = l.data_fileoff + l.data_size;
+    img_fileoff = (img_fileoff + MO_PAGE_SIZE - 1) & (0 - MO_PAGE_SIZE);
+    ls_bit64 symtab_fileoff = img_fileoff + img_size_pg;
 
     // 预估：nlist 16 字节/符号 + strtab 名字长度 + n
     ls_bit64 est = syms.n_syms * (MO_NLIST64_SIZE + 8) + 64;
@@ -454,7 +460,8 @@ open ls_bit64 mo_write_exec:(MoObjSoA *)objs,syms:(SymSoA *)syms,l:(LdLayout *)l
     // ===== 4. __DATA（__data / __bss）=====
     ls_bit64 data_vmsize = (l.data_size + MO_PAGE_SIZE - 1) & (0 - MO_PAGE_SIZE);
     // __DATA.filesize 必须延伸到页边界（与 __LINKEDIT.fileoff 对齐）
-    ls_bit64 data_filesize = symtab_fileoff - l.data_fileoff;
+    // G1b：有镜像时 __DATA 的 filesize 到镜像起点为止（否则会覆盖镜像区 → 段重叠 → SIGKILL）
+    ls_bit64 data_filesize = img_fileoff - l.data_fileoff;
     WkSeg *gd = wk_seg_new:"__DATA";
     wk_seg_fill_vm:gd,vmaddr:l.data_vmaddr,vmsize:data_vmsize;
     wk_seg_fill_file:gd,fileoff:l.data_fileoff,filesize:data_filesize;
@@ -479,9 +486,26 @@ open ls_bit64 mo_write_exec:(MoObjSoA *)objs,syms:(SymSoA *)syms,l:(LdLayout *)l
     wk_sect_addr:o,addr:_sa6,size:_ss6,offset:_so6;
     wk_sect_tail:o,align:3,flags:S_REGULAR;
 
+    // ===== 4.5 __LSLIB 镜像段（G1b：.lslib 的 __TEXT+__DATA 原样搬运）=====
+    ls_bit64 img_vmaddr = l.data_vmaddr + data_vmsize;
+    or (img_size > 0) {
+        WkSeg *gi = wk_seg_new:"__LSLIB";
+        wk_seg_fill_vm:gi,vmaddr:img_vmaddr,vmsize:img_size_pg;
+        wk_seg_fill_file:gi,fileoff:img_fileoff,filesize:img_size;
+        wk_seg_meta:gi,maxprot:7,initprot:7,nsects:0;
+        wk_seg_cmd:o,g:gi;
+    } or (1) {
+        // 无镜像：写一个空的占位段（保 ncmds 恒定，写 0 大小）
+        WkSeg *gi0 = wk_seg_new:"__LSLIB";
+        wk_seg_fill_vm:gi0,vmaddr:img_vmaddr,vmsize:0;
+        wk_seg_fill_file:gi0,fileoff:img_fileoff,filesize:0;
+        wk_seg_meta:gi0,maxprot:7,initprot:7,nsects:0;
+        wk_seg_cmd:o,g:gi0;
+    };
+
     // __LINKEDIT 稍后回填（大小取决于 symtab）
     ls_bit64 le_seg_hdr = o.len;
-    ls_bit64 le_vmaddr = l.data_vmaddr + data_vmsize;
+    ls_bit64 le_vmaddr = img_vmaddr + img_size_pg;
     // 直接内联写 __LINKEDIT 段命令（72 字节），不经 WkSeg / setter
     ls_bit64 le_base = o.len;
     ls_bit64 le_p = o.ptr + le_base;
@@ -582,6 +606,21 @@ open ls_bit64 mo_write_exec:(MoObjSoA *)objs,syms:(SymSoA *)syms,l:(LdLayout *)l
     wk_copy_sect:o,objs:objs,l:l,out_si64:5;     // __ls_ctor
     o.len = (mo_load_at:l.sec_fileoff,i:5) + mo_load_at:l.sec_size,i:5;
 
+    // 补齐到 __LSLIB 镜像起点
+    ls_bit64 padimg_n = img_fileoff - o.len;
+    ls_bit64 padimg_i = 0;
+    loop (; padimg_i < padimg_n ; padimg_i = padimg_i + 1; ;) {
+        wk_put1:o,v64:0;
+    };
+    // 写镜像内容（G1b：由 ld_main 在 syms 里留的 l.img_fileoff 指示来源）
+    or (img_size > 0) {
+        ls_bit64 img_src = l.img_src_ptr;
+        ls_bit64 img_srclen = l.img_src_len;
+        ls_bit64 img_optr = o.ptr;
+        ls_bit64 img_olen = o.len;
+        mo_rd_dylib_image_copy:img_src,path_len:img_srclen,out_ptr:img_optr,at_off:img_olen,le_off:img_size;
+        o.len = o.len + img_size;
+    };
     // 补齐到 symtab
     ls_bit64 pad2_n = symtab_fileoff - o.len;
     ls_bit64 pad2_i = 0;

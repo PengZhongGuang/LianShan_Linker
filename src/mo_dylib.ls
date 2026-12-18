@@ -74,6 +74,7 @@ open ls_bit64 mo_dylib_merge:(SymSoA *)syms,path_ptr:(ls_bit64)path_ptr,path_len
             ls_bit64 strx  = mo_u32:buf,off:(n_off + 0);
             ls_bit64 ntype = ls_plat_load1:(buf + n_off + 4);
             ls_bit64 nsect = ls_plat_load1:(buf + n_off + 5);
+            ls_bit64 nval  = mo_u64:buf,off:(n_off + 8);
             // 只要外部符号（N_EXT 位）
             or ((ntype & 1) != 0) {
                 // 只要已定义（N_SECT 或 N_ABS）
@@ -91,7 +92,8 @@ open ls_bit64 mo_dylib_merge:(SymSoA *)syms,path_ptr:(ls_bit64)path_ptr,path_len
                         or ((sym_find_global_def:syms,name_ptr:np,name_len:nl) == (0 - 1)) {
                             ls_bit64 idx = sym_insert:syms,name_ptr:np,name_len:nl,kind:1,obj_idx:(0 - 1);
                             mo_store_at:syms.sect,i:idx,v:nsect;
-                            mo_store_at:syms.value,i:idx,v:0;
+                            // G1b（2026-12-18）：保存库内 value（镜像基址 + value = 最终地址）
+                            mo_store_at:syms.value,i:idx,v:nval;
                             mo_store_at:syms.out_ext,i:idx,v:1;
                         };
                     };
@@ -102,3 +104,4 @@ open ls_bit64 mo_dylib_merge:(SymSoA *)syms,path_ptr:(ls_bit64)path_ptr,path_len
     };
     return 1;
 }
+

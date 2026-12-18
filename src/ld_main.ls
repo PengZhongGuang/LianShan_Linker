@@ -571,6 +571,34 @@ open ls_bit64 lsld_main:(ls_bit64)argc,argv:(ls_bit64)argv,envp:(ls_bit64)envp{
         return 1;
     };
 
+    // 4.5 G1b：设置 .lslib 镜像（若有 -l .lslib，取第一个做镜像）
+    ls_bit64 img_i = 0;
+    loop (; img_i < opt.n_libs ; ; ;) {
+        ls_bit64 ik = ls_plat_loadu64:(opt.lib_kinds + img_i * 8);
+        or (ik == 1 && l.img_size == 0) {
+            ls_bit64 ip = ls_plat_loadu64:(opt.libs + img_i * 8);
+            ls_bit64 ipl = mo_rd_strlen:ip;
+            ls_bit64 isz = mo_rd_alloc_p:8;
+            ls_bit64 irc = mo_rd_dylib_image_info:ip,path_len:ipl,out_len_ptr:isz;
+            or (irc == 1) {
+                l.img_size = ls_plat_loadu64:isz;
+                l.img_src_ptr = ip;
+                l.img_src_len = ipl;
+                // 镜像 vmaddr 基址 = __DATA 之后（页对齐）
+                ls_bit64 dvsz = (l.data_size + MO_PAGE_SIZE - 1) & (0 - MO_PAGE_SIZE);
+                l.img_vmaddr = l.data_vmaddr + dvsz;
+                or (opt.verbose == 1) {
+                    mo_rd_print_cstr:"lsld: image size=";
+                    mo_rd_print_int:l.img_size;
+                    mo_rd_print_cstr:" vmaddr=";
+                    mo_rd_print_int:l.img_vmaddr;
+                    mo_rd_print_cstr:"\n";
+                };
+            };
+        };
+        img_i = img_i + 1;
+    };
+
     // 5. 算符号地址
     sym_assign_addrs:syms,objs:objs,l:l;
 

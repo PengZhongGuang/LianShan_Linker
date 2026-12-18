@@ -482,3 +482,85 @@ open ls_bit64 mo_rd_alloc_copy:(ls_bit64)src,n:(ls_bit64)n{
 }
 open ls_bit64 mo_rd_argv:(ls_bit64)a,i:(ls_bit64)i{ return ls_argv_at:a,i:i; }
 open ls_bit64 mo_rd_arena_init:(ls_bit64)n{ return ls_arena_init:n; }
+
+// ------------------------------------------------------------
+// G1b（2026-12-18）：.lslib 整块镜像搬运
+//   读库里 __LINKEDIT 之前的全部内容（__TEXT + __DATA 的 fileoff 区），
+//   作为「镜像」原样放到输出里：
+//     - 库内 RIP-relative 引用（TEXT↔DATA 的相对距离）保持不变
+//     - 符号地址 = 镜像 vmaddr 基址 + 库内 value
+//   mo_rd_dylib_image_info: 返回 0 失败 / 1 成功；out_vm 写入库内 TEXT 起始 vmaddr
+//                        （一般 0，某些库非 0 → 用它换算）
+// ------------------------------------------------------------
+open ls_bit64 mo_rd_dylib_image_info:(ls_bit64)path_ptr,path_len:(ls_bit64)path_len,out_len_ptr:(ls_bit64)out_len_ptr{
+    ls_bit64 fd = mo_rd_open:path_ptr,f:0,m:0;
+    or (fd < 0) { return 0; };
+    ls_bit64 fsz = ls_plat_lseek:fd,off:0,whence:2;
+    ls_plat_lseek:fd,off:0,whence:0;
+    or (fsz < 32) { ls_close:fd; return 0; };
+    ls_bit64 buf = mo_alloc_file:fsz;
+    ls_bit64 n = ls_read:fd,buf:buf,n:(fsz + 64);
+    ls_close:fd;
+    or (n < 32) { return 0; };
+
+    ls_bit64 magic = mo_u32:buf,off:0;
+    or (magic != MH_MAGIC_64 && magic != MH_CIGAM_64) { return 0; };
+    ls_bit64 filetype = mo_u32:buf,off:12;
+    or (filetype != MH_DYLIB) { return 0; };
+
+    ls_bit64 ncmds = mo_u32:buf,off:16;
+    ls_bit64 off = 32;
+    ls_bit64 le_off = fsz;   // 没有 __LINKEDIT → 整个文件
+    ls_bit64 ci = 0;
+    loop (; ci < ncmds ; ; ;) {
+        or (off + 8 > fsz) { ci = ncmds; };
+        or (off + 8 <= fsz) {
+            ls_bit64 cmd = mo_u32:buf,off:off;
+            ls_bit64 cmdsize = mo_u32:buf,off:(off + 4);
+            or (cmd == LC_SEGMENT_64) {
+                // 段名 "__LINKEDIT"？
+                // 段名必须是 __LINKEDIT（10 字节）：只比 "__" 会误中 __PAGEZERO
+                ls_bit64 s0 = ls_plat_load1:(buf + off + 8);
+                ls_bit64 s1 = ls_plat_load1:(buf + off + 9);
+                ls_bit64 s2 = ls_plat_load1:(buf + off + 10);
+                ls_bit64 s3 = ls_plat_load1:(buf + off + 11);
+                ls_bit64 s4 = ls_plat_load1:(buf + off + 12);
+                ls_bit64 s5 = ls_plat_load1:(buf + off + 13);
+                // 段名 __LINKEDIT：_ _ L I N K
+                or (s0 == 95 && s1 == 95 && s2 == 76 && s3 == 73 && s4 == 78 && s5 == 75) {
+                    ls_bit64 lfo = mo_u64:buf,off:(off + 40);   // fileoff
+                    ls_bit64 lfs = mo_u64:buf,off:(off + 48);   // filesize
+                    or (lfo < le_off) { le_off = lfo; };
+                };
+            };
+            or (cmdsize < 8) { ci = ncmds; };
+            or (cmdsize >= 8) { off = off + cmdsize; };
+        };
+        ci = ci + 1;
+    };
+    ls_plat_storeu64:out_len_ptr,v:le_off;
+    return 1;
+}
+
+// 把 .lslib 的镜像内容（fileoff 0 到 le_off）写进输出缓冲区 o.ptr 的 at 位置
+//   返回 1 成功 / 0 失败
+open ls_bit64 mo_rd_dylib_image_copy:(ls_bit64)path_ptr,path_len:(ls_bit64)path_len,out_ptr:(ls_bit64)out_ptr,at_off:(ls_bit64)at_off,le_off:(ls_bit64)le_off{
+    ls_bit64 fd = mo_rd_open:path_ptr,f:0,m:0;
+    or (fd < 0) { return 0; };
+    ls_bit64 fsz = ls_plat_lseek:fd,off:0,whence:2;
+    ls_plat_lseek:fd,off:0,whence:0;
+    or (fsz < 32) { ls_close:fd; return 0; };
+    ls_bit64 buf = mo_alloc_file:fsz;
+    ls_bit64 n = ls_read:fd,buf:buf,n:(fsz + 64);
+    ls_close:fd;
+    or (n < 32) { return 0; };
+    ls_bit64 cnt = le_off;
+    or (cnt > fsz) { cnt = fsz; };
+    ls_bit64 i = 0;
+    loop (; i < cnt ; ; ;) {
+        ls_bit64 b = ls_plat_load1:(buf + i);
+        ls_plat_store1:(out_ptr + at_off + i),v:b;
+        i = i + 1;
+    };
+    return 1;
+}

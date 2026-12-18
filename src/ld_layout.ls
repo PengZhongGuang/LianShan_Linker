@@ -40,6 +40,13 @@ open bitGroup LdLayout {
     ls_bit64 linkedit_size;
 
     ls_bit64 entry_off;      // __TEXT 内 _start 偏移
+
+    // G1b（2026-12-18）：.lslib 整块镜像（__TEXT+__DATA 原样搬到输出）
+    // ⚠ 字段总数上限 ~23：24 个起编译器报「第 2 参数类型不匹配 需要 ls_bit64 传入 LdLayout*」
+    ls_bit64 img_vmaddr;     // 镜像在输出里的 vmaddr 基址
+    ls_bit64 img_size;       // 镜像大小（字节）
+    ls_bit64 img_src_ptr;    // 源 .lslib 路径
+    ls_bit64 img_src_len;
 }
 
 open ls_bit64 ld_load_at:(ls_bit64)base,i:(ls_bit64)i{
@@ -83,6 +90,10 @@ open LdLayout *ld_new:(){
     l.linkedit_vmaddr = 0;
     l.linkedit_size = 0;
     l.entry_off = 0;
+    l.img_vmaddr = 0;
+    l.img_size = 0;
+    l.img_src_ptr = 0;
+    l.img_src_len = 0;
     // 6 个固定输出节：text / cstring / data / bss / proof / ctor
     l.sec_kind    = mo_rd_grow_one:(6 * 8);
     l.sec_fileoff = mo_rd_grow_one:(6 * 8);
@@ -252,6 +263,12 @@ open ls_bit64 sym_assign_addrs:(SymSoA *)syms,objs:(MoObjSoA *)objs,l:(LdLayout 
             ls_bit64 obj = ls_plat_loadu64:(syms.obj_idx + i * 8);
             ls_bit64 s_n = ls_plat_loadu64:(syms.sect + i * 8);   // 1-based 节号
 
+            // G1b（2026-12-18）：来自 .lslib 的符号（obj_idx == 0-1）
+            //   地址 = 镜像 vmaddr + 库内 value
+            or (obj == (0 - 1) && l.img_size > 0) {
+                ls_bit64 dv = ls_plat_loadu64:(syms.value + i * 8);
+                ls_plat_storeu64:(syms.out_addr + i * 8),v:(l.img_vmaddr + dv);
+            };
             or (obj < objs.n_objs && s_n > 0) {
                 ls_bit64 si = s_n - 1;
                 // 该输入节映射到哪个输出节
