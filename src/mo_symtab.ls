@@ -240,8 +240,54 @@ open ls_bit64 sym_merge_all:(MoObjSoA *)objs,syms:(SymSoA *)syms{
     return 1;
 }
 
+// ------------------------------------------------------------
+// 弱符号白名单（G7：-Wl,-U,<sym>）
+//   SoA 存名字指针/长度，未定义符号命中白名单 → 放行（地址 0）
+// ------------------------------------------------------------
+open bitGroup WeakSoA {
+    ls_bit64 name_ptr;
+    ls_bit64 name_len;
+    ls_bit64 n;
+    ls_bit64 cap;
+}
+
+open WeakSoA *weak_new:(){
+    WeakSoA *w = mo_rd_grow_one:64;
+    w.name_ptr = mo_rd_grow_one:(32 * 8);
+    w.name_len = mo_rd_grow_one:(32 * 8);
+    w.n = 0;
+    w.cap = 32;
+    return w;
+}
+
+open ls_bit64 weak_add:(WeakSoA *)w,name_ptr:(ls_bit64)name_ptr,name_len:(ls_bit64)name_len{
+    or (w.n >= w.cap) { return 0; };
+    ss_store_at:w.name_ptr,i:w.n,v:name_ptr;
+    ss_store_at:w.name_len,i:w.n,v:name_len;
+    w.n = w.n + 1;
+    return 1;
+}
+
+// 名字是否在弱白名单里（1=是）
+open ls_bit64 weak_has:(WeakSoA *)w,name_ptr:(ls_bit64)name_ptr,name_len:(ls_bit64)name_len{
+    or (w == 0) { return 0; };
+    ls_bit64 i = 0;
+    loop (; i < w.n ; ; ;) {
+        ls_bit64 nl = ss_load_at:w.name_len,i:i;
+        or (nl == name_len) {
+            ls_bit64 np = ss_load_at:w.name_ptr,i:i;
+            or ((mo_str_eq:np,al:name_len,bp:name_ptr,bl:name_len) == 1) {
+                return 1;
+            };
+        };
+        i = i + 1;
+    };
+    return 0;
+}
+
 // 检查未定义符号是否都有定义（_start 等 runtime 符号必须齐）
-open ls_bit64 sym_check_undef:(SymSoA *)syms{
+//   weak：弱符号白名单（可为 0 = 没有白名单）
+open ls_bit64 sym_check_undef:(SymSoA *)syms,weak:(WeakSoA *)weak{
     ls_bit64 n_weak = 0;
     ls_bit64 i = 0;
     loop (; i < syms.n_syms ; ; ;) {
@@ -250,14 +296,19 @@ open ls_bit64 sym_check_undef:(SymSoA *)syms{
             ls_bit64 nptr = mo_load_at:syms.name_ptr,i:i;
             ls_bit64 nlen = mo_load_at:syms.name_len,i:i;
             ls_bit64 def = sym_find_defined:syms,name_ptr:nptr,name_len:nlen;
-            or (def == (0 - 1)) {
+            or (def == (0 - 1) && weak != 0) {
+                or (weak_has:weak,name_ptr:nptr,name_len:nlen) {
+                    def = 0 - 2;       // -2 = 白名单命中（必放行）
+                };
+            };
+            or (def == (0 - 1) || def == (0 - 2)) {
                 // 弱引用：runtime 对 libSystem 的引用（_execve/_fork/_waitpid/_exit）
                 // 无 dyld 环境下解析为 0（调用即崩，但不阻塞链接）
                 mo_store_at:syms.kind,i:i,v:3;          // 3 = weak-undef
                 mo_store_at:syms.out_addr,i:i,v:0;
                 n_weak = n_weak + 1;
             };
-            or (def != (0 - 1)) {
+            or (def != (0 - 1) && def != (0 - 2)) {
                 ls_bit64 _d_oidx = mo_load_at:syms.obj_idx,i:def;
                 ls_bit64 _d_sect = mo_load_at:syms.sect,i:def;
                 ls_bit64 _d_val  = mo_load_at:syms.value,i:def;

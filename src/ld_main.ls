@@ -22,17 +22,56 @@ open bitGroup LdOptions {
     ls_bit64 out_ptr;
     ls_bit64 out_len;
     ls_bit64 verbose;
+
+    // 2026-12-18 补齐：clang 风格参数 / -L -l / -U / -e / -v
+    ls_bit64 libdirs;        // -L 目录数组（裸地址）
+    ls_bit64 n_libdirs;
+    ls_bit64 libnames;       // -l 库名数组（裸地址，存 "foo" 形式）
+    ls_bit64 n_libnames;
+    ls_bit64 undefs;         // -U 弱符号名数组（裸地址）
+    ls_bit64 n_undefs;
+    ls_bit64 entry_ptr;      // -e 入口符号名（0 = 默认 _start）
+    ls_bit64 entry_len;
+    ls_bit64 n_unknown;      // 不认识的 flag 数（非致命，verbose 打印）
+    ls_bit64 libs;           // 解析出的库文件路径数组（-l 展开后）
+    ls_bit64 n_libs;
 }
 
 open LdOptions *ld_opts_new:(){
-    LdOptions *o = mo_rd_grow_one:256;
+    LdOptions *o = mo_rd_grow_one:512;
     o.inputs = mo_rd_alloc_p:(32 * 8);
     o.n_inputs = 0;
     o.out_ptr = 0;
     o.out_len = 0;
     o.verbose = 0;
+    o.libdirs = mo_rd_alloc_p:(16 * 8);
+    o.n_libdirs = 0;
+    o.libnames = mo_rd_alloc_p:(32 * 8);
+    o.n_libnames = 0;
+    o.undefs = mo_rd_alloc_p:(32 * 8);
+    o.n_undefs = 0;
+    o.entry_ptr = 0;
+    o.entry_len = 0;
+    o.n_unknown = 0;
+    o.libs = mo_rd_alloc_p:(32 * 8);
+    o.n_libs = 0;
     return o;
 }
+
+// LdOptions 字段偏移（与上面 bitGroup 顺序一一对应；冒号语法下不能跨文件取址）
+// 2026-12-18：新增字段全部接在原有 5 字段之后，旧偏移不变
+open const ls_bit64 LD_OFF_VERBOSE    = 32;
+open const ls_bit64 LD_OFF_DIRS      = 40;
+open const ls_bit64 LD_OFF_NDIRS     = 48;
+open const ls_bit64 LD_OFF_LIBNAMES  = 56;
+open const ls_bit64 LD_OFF_NLIBNAMES = 64;
+open const ls_bit64 LD_OFF_UNDEFS    = 72;
+open const ls_bit64 LD_OFF_NUNDEFS   = 80;
+open const ls_bit64 LD_OFF_ENTRY_PTR = 88;
+open const ls_bit64 LD_OFF_ENTRY_LEN = 96;
+open const ls_bit64 LD_OFF_NUNKNOWN  = 104;
+open const ls_bit64 LD_OFF_LIBS      = 112;
+open const ls_bit64 LD_OFF_NLIBS     = 120;
 
 // 解析：lsld in1.o in2.o ... -o out [-v]
 open ls_bit64 ld_is_flag:(ls_bit64)arg,alen:(ls_bit64)alen,ch:(ls_bit64)ch{
@@ -51,6 +90,84 @@ open ls_bit64 ld_add_input:(LdOptions *)o,arg:(ls_bit64)arg{
     return 0;
 }
 
+// 2026-12-18（G2/G4/G7）：处理 `-Wl,xxx,yyy,...`
+//   -Wl,-e,_start        → 入口符号
+//   -Wl,-U,_sym          → 弱白名单
+//   -Wl,-L,dir / -Wl,-l,name
+//   其余 -Wl, 项（-arch/-platform_version/-stack_size/-ld_classic/-rpath/...）静默忽略
+//   返回 1 表示已识别（是 -Wl, 参数）
+open ls_bit64 ld_wl_seg_end:(ls_bit64)arg,alen:(ls_bit64)alen,s:(ls_bit64)s{
+    ls_bit64 e = s;
+    // 找第一个逗号或结尾；无 break 语言 → 用 found 标记
+    ls_bit64 found = 0;
+    loop (; e < alen && found == 0 ; ; ;) {
+        ls_bit64 cc = ls_plat_load1:(arg + e);
+        or (cc == 44) { found = 1; };
+        or (found == 0) { e = e + 1; };
+    };
+    return e;
+}
+
+open ls_bit64 ld_wl_take:(ls_bit64)opt,arg:(ls_bit64)arg,seg_e:(ls_bit64)seg_e,alen:(ls_bit64)alen,slot_ptr:(ls_bit64)slot_ptr,slot_cnt_ptr:(ls_bit64)slot_cnt_ptr,cap:(ls_bit64)cap,as_entry:(ls_bit64)as_entry{
+    ls_bit64 np = seg_e + 1;
+    or (np >= alen) { return 0; };
+    ls_bit64 ne = ld_wl_seg_end:arg,alen:alen,s:np;
+    ls_bit64 nlen = ne - np;
+    or (nlen == 0) { return 0; };
+    or (as_entry == 1) {
+        ls_plat_storeu64:(opt + 88),v:(arg + np);
+        ls_plat_storeu64:(opt + 96),v:nlen;
+        return 1;
+    };
+    ls_bit64 cnt = ls_plat_loadu64:slot_cnt_ptr;
+    or (cnt >= cap) { return 0; };
+    ls_bit64 cp = mo_rd_alloc_copy:(arg + np),n:nlen;
+    ls_plat_storeu64:(slot_ptr + cnt * 8),v:cp;
+    ls_plat_storeu64:slot_cnt_ptr,v:(cnt + 1);
+    return 1;
+}
+
+open ls_bit64 ld_wl_flag:(ls_bit64)opt,arg:(ls_bit64)arg,alen:(ls_bit64)alen{
+    or (alen < 4) { return 0; };
+    ls_bit64 c0 = ls_plat_load1:arg;
+    ls_bit64 c1 = ls_plat_load1:(arg + 1);
+    ls_bit64 c2 = ls_plat_load1:(arg + 2);
+    ls_bit64 c3 = ls_plat_load1:(arg + 3);
+    or (c0 != 45 || c1 != 87 || c2 != 108 || c3 != 44) { return 0; };
+
+    ls_bit64 pos = 4;
+    ls_bit64 done = 0;
+    loop (; pos <= alen && done == 0 ; ; ;) {
+        ls_bit64 e = ld_wl_seg_end:arg,alen:alen,s:pos;
+        ls_bit64 slen = e - pos;
+        or (slen == 2) {
+            ls_bit64 s0 = ls_plat_load1:(arg + pos);
+            ls_bit64 s1 = ls_plat_load1:(arg + pos + 1);
+            or (s0 == 45 && s1 == 101) {    // -e
+                ls_bit64 unused_e = ld_wl_take:opt,arg:arg,seg_e:e,alen:alen,slot_ptr:0,slot_cnt_ptr:0,cap:0,as_entry:1;
+            };
+            or (s0 == 45 && s1 == 85) {    // -U
+                ls_bit64 uptr = ls_plat_loadu64:(opt + 72);
+                ls_bit64 uc = ls_plat_loadu64:(opt + 80);
+                ls_bit64 unused_u = ld_wl_take:opt,arg:arg,seg_e:e,alen:alen,slot_ptr:uptr,slot_cnt_ptr:(opt + 80),cap:32,as_entry:0;
+            };
+            or (s0 == 45 && s1 == 76) {    // -L
+                ls_bit64 dptr = ls_plat_loadu64:(opt + 40);
+                ls_bit64 dc = ls_plat_loadu64:(opt + 48);
+                ls_bit64 unused_d = ld_wl_take:opt,arg:arg,seg_e:e,alen:alen,slot_ptr:dptr,slot_cnt_ptr:(opt + 48),cap:16,as_entry:0;
+            };
+            or (s0 == 45 && s1 == 108) {   // -l
+                ls_bit64 lptr = ls_plat_loadu64:(opt + 56);
+                ls_bit64 lc = ls_plat_loadu64:(opt + 64);
+                ls_bit64 unused_l = ld_wl_take:opt,arg:arg,seg_e:e,alen:alen,slot_ptr:lptr,slot_cnt_ptr:(opt + 64),cap:32,as_entry:0;
+            };
+        };
+        or (e >= alen) { done = 1; };
+        or (e < alen) { pos = e + 1; };
+    };
+    return 1;
+}
+
 open ls_bit64 ld_parse_body:(ls_bit64)o0,argc:(ls_bit64)argc,argv:(ls_bit64)argv,i0:(ls_bit64)i0{
     // ⚠ 编译器 bug（2026-11-07）：结构体指针**形参**会被当成符号地址
     //    （生成 `movq $_mo_load_at, %rax`）→ 形参一律用 ls_bit64 收地址
@@ -59,40 +176,256 @@ open ls_bit64 ld_parse_body:(ls_bit64)o0,argc:(ls_bit64)argc,argv:(ls_bit64)argv
     //     → 用平台层裸 load
     ls_bit64 inputs_ptr = ls_plat_loadu64:(opt + 0);
     ls_bit64 n_in = ls_plat_loadu64:(opt + 8);
+    // 2026-12-18：改用 手写 i 扫描（不再用 nleft 计数）
+    //   旧写法用 nleft，配合分支内 i=i+1 时编译器对自增后的 i 读不到新值
+    //   → -o 的实参又被当输入。改成"先决定本参数要不要吃下一个，再统一 i+=1"。
     ls_bit64 i = i0;
-    ls_bit64 nleft = argc - 1;
-    loop (; nleft > 0 ; ; ;) {
-        nleft = nleft - 1;
+    ls_bit64 has_extra = 0;      // 本参数会吃掉要另一个 argv（-o/-L/-l/-U/-e 后置空格形式）
+    loop (; i < argc ; ; ;) {
         ls_bit64 arg = mo_rd_argv:argv,i:i;
-            // 防越界：i 超 argc 时 argv[i] 可能为 0
         or (arg == 0) { return 0; };
         ls_bit64 alen = mo_rd_strlen:arg;
+        has_extra = 0;
         or ((ld_is_flag:arg,alen:alen,ch:111) == 1) {          // -o
-            i = i + 1;
-            or (i < argc) {
-                ls_bit64 op = mo_rd_argv:argv,i:i;
+            ls_bit64 oi = i + 1;
+            or (oi < argc) {
+                ls_bit64 op = mo_rd_argv:argv,i:oi;
+                ls_bit64 opl = mo_rd_strlen:op;
                 ls_plat_storeu64:(opt + 16),v:op;
-                ls_plat_storeu64:(opt + 24),mo_rd_strlen:op;
+                ls_plat_storeu64:(opt + 24),v:opl;
             };
+            has_extra = 1;
         };
         or ((ld_is_flag:arg,alen:alen,ch:118) == 1) {          // -v
             ls_plat_storeu64:(opt + 32),v:1;
+        };
+        // ===== 2026-12-18 补齐：clang 风格参数（G2）=====
+        or (alen > 0 && (ls_plat_load1:arg) == 45) {
+            ls_bit64 handled = 0;
+            // -L dir  /  -Ldir
+            or (alen >= 2 && (ls_plat_load1:(arg + 1)) == 76) {
+                handled = 1;
+                ls_bit64 d = 0;
+                or (alen > 2) { d = arg + 2; };
+                or (alen == 2) {
+                    ls_bit64 di = i + 1;
+                    or (di < argc) { d = mo_rd_argv:argv,i:di; };
+                    has_extra = 1;
+                };
+                or (d != 0) {
+                    ls_bit64 tl = mo_rd_strlen:d;
+                    or (tl == 0) { d = 0; };
+                    or (d != 0) {
+                        ls_bit64 nd = ls_plat_loadu64:(opt + 48);
+                        or (nd < 16) {
+                            ls_plat_storeu64:(ls_plat_loadu64:(opt + 40) + nd * 8),v:d;
+                            ls_plat_storeu64:(opt + 48),v:(nd + 1);
+                        };
+                    };
+                };
+            };
+            // -lname  /  -l name
+            or (handled == 0 && alen >= 2 && (ls_plat_load1:(arg + 1)) == 108) {
+                handled = 1;
+                ls_bit64 ln = 0;
+                or (alen > 2) { ln = arg + 2; };
+                or (alen == 2) {
+                    ls_bit64 li = i + 1;
+                    or (li < argc) { ln = mo_rd_argv:argv,i:li; };
+                    has_extra = 1;
+                };
+                or (ln != 0) {
+                    ls_bit64 nl = mo_rd_strlen:ln;
+                    or (nl > 0) {
+                        ls_bit64 nnl = ls_plat_loadu64:(opt + 64);
+                        or (nnl < 32) {
+                            ls_plat_storeu64:(ls_plat_loadu64:(opt + 56) + nnl * 8),v:ln;
+                            ls_plat_storeu64:(opt + 64),v:(nnl + 1);
+                        };
+                    };
+                };
+            };
+            // -U sym  /  -Usym   (弱符号白名单)
+            or (handled == 0 && alen >= 2 && (ls_plat_load1:(arg + 1)) == 85) {
+                handled = 1;
+                ls_bit64 un = 0;
+                or (alen > 2) { un = arg + 2; };
+                or (alen == 2) {
+                    ls_bit64 ui = i + 1;
+                    or (ui < argc) { un = mo_rd_argv:argv,i:ui; };
+                    has_extra = 1;
+                };
+                or (un != 0) {
+                    ls_bit64 ul = mo_rd_strlen:un;
+                    or (ul > 0) {
+                        ls_bit64 nu = ls_plat_loadu64:(opt + 80);
+                        or (nu < 32) {
+                            ls_plat_storeu64:(ls_plat_loadu64:(opt + 72) + nu * 8),v:un;
+                            ls_plat_storeu64:(opt + 80),v:(nu + 1);
+                        };
+                    };
+                };
+            };
+            // -e sym  /  -esym   (入口符号)
+            or (handled == 0 && alen >= 2 && (ls_plat_load1:(arg + 1)) == 101) {
+                handled = 1;
+                ls_bit64 en = 0;
+                or (alen > 2) { en = arg + 2; };
+                or (alen == 2) {
+                    ls_bit64 ei = i + 1;
+                    or (ei < argc) { en = mo_rd_argv:argv,i:ei; };
+                    has_extra = 1;
+                };
+                or (en != 0) {
+                    ls_plat_storeu64:(opt + 88),v:en;
+                    ls_bit64 enl = mo_rd_strlen:en;
+                    ls_plat_storeu64:(opt + 96),v:enl;
+                };
+            };
+            // -Wl,...（G2/G4/G7）：-e / -U / -L / -l 提取；其余忽略
+            or (handled == 0 && (ld_wl_flag:opt,arg:arg,alen:alen) == 1) {
+                handled = 1;
+                ls_bit64 nu2a = ls_plat_loadu64:(opt + 104);
+                ls_plat_storeu64:(opt + 104),v:(nu2a + 1);
+            };
+            // 其他 flag（-arch / -x86_64 / -nostartfiles / -platform_version 等）
+            //   全部静默忽略；计入 n_unknown 供 -v 报告（G2）
+            or (handled == 0) {
+                ls_bit64 nu2 = ls_plat_loadu64:(opt + 104);
+                ls_plat_storeu64:(opt + 104),v:(nu2 + 1);
+            };
         };
         or (alen > 0 && (ls_plat_load1:arg) != 45) {
             ls_plat_storeu64:(inputs_ptr + n_in * 8),v:arg;
             n_in = n_in + 1;
             ls_plat_storeu64:(opt + 8),v:n_in;
         };
-        i = i + 1;
+        // 吃掉了下一个 argv 的话多跳一格，否则只跳自己
+        or (has_extra == 1) {
+            i = i + 2;
+        };
+        or (has_extra == 0) {
+            i = i + 1;
+        };
     };
     return 0;
 }
 
+open ls_bit64 ld_join_path:(ls_bit64)dir,dir_len:(ls_bit64)dir_len,base:(ls_bit64)base,base_len:(ls_bit64)base_len,out:(ls_bit64)out{
+    ls_bit64 k = 0;
+    loop (; k < dir_len ; k = k + 1; ;) {
+        ls_bit64 dc = ls_plat_load1:(dir + k);
+        ls_plat_store1:(out + k),v:dc;
+    };
+    ls_bit64 need_sep = 1;
+    or (dir_len == 0) { need_sep = 0; };
+    ls_bit64 lastc = ls_plat_load1:(dir + dir_len - 1);
+    or (lastc == 47) { need_sep = 0; };
+    or (need_sep == 1) {
+        ls_plat_store1:(out + k),v:47;
+        k = k + 1;
+    };
+    ls_bit64 j = 0;
+    loop (; j < base_len ; j = j + 1; ;) {
+        ls_bit64 bc = ls_plat_load1:(base + j);
+        ls_plat_store1:(out + k),v:bc;
+        k = k + 1;
+    };
+    ls_plat_store1:(out + k),v:0;
+    return k;
+}
 
+// 拼 lib<name><sfx> 到 buf（返回长度）
+//   sfx_kind: 0=".a" 1=".lslib"（连山不允许把字符串字面量当 ls_bit64 实参，
+//   所以用整数选后缀）
+open ls_bit64 ld_mkname:(ls_bit64)name,name_len:(ls_bit64)name_len,sfx_kind:(ls_bit64)sfx_kind,out:(ls_bit64)out{
+    ls_plat_store1:out,v:108;
+    ls_plat_store1:(out + 1),v:105;
+    ls_plat_store1:(out + 2),v:98;
+    ls_bit64 k = 3;
+    ls_bit64 j = 0;
+    loop (; j < name_len ; j = j + 1; ;) {
+        ls_bit64 nc = ls_plat_load1:(name + j);
+        ls_plat_store1:(out + k),v:nc;
+        k = k + 1;
+    };
+    ls_plat_store1:(out + k),v:46;
+    k = k + 1;
+    or (sfx_kind == 1) {
+        ls_plat_store1:(out + k),v:108;
+        ls_plat_store1:(out + k + 1),v:115;
+        ls_plat_store1:(out + k + 2),v:108;
+        ls_plat_store1:(out + k + 3),v:105;
+        ls_plat_store1:(out + k + 4),v:98;
+        k = k + 5;
+    };
+    or (sfx_kind == 0) {
+        ls_plat_store1:(out + k),v:97;
+        k = k + 1;
+    };
+    ls_plat_store1:(out + k),v:0;
+    return k;
+}
 
-// ------------------------------------------------------------
-// 主入口
-// ------------------------------------------------------------
+// 该路径文件是否存在（open 成功即算）
+open ls_bit64 ld_file_exists:(ls_bit64)path{
+    ls_bit64 fd = ls_plat_open:path,flags:0,mode:0;
+    or (fd < 0) { return 0; };
+    ls_plat_close:fd;
+    return 1;
+}
+
+// 展开所有 -l：把命中的库文件路径写进 opt.libs；返回 1 成功 / 0 有库找不到
+open ls_bit64 ld_resolve_libs:(ls_bit64)opt{
+    ls_bit64 nl = ls_plat_loadu64:(opt + LD_OFF_NLIBNAMES);
+    or (nl == 0) { return 1; };
+    ls_bit64 nd = ls_plat_loadu64:(opt + LD_OFF_NDIRS);
+    or (nd == 0) {
+        mo_rd_print_cstr:"lsld: -l without -L (no library dir)\n";
+        return 0;
+    };
+    ls_bit64 libs = ls_plat_loadu64:(opt + LD_OFF_LIBS);
+    ls_bit64 n_libs = ls_plat_loadu64:(opt + LD_OFF_NLIBS);
+    ls_bit64 i = 0;
+    loop (; i < nl ; i = i + 1; ;) {
+        ls_bit64 nm = ls_plat_loadu64:(ls_plat_loadu64:(opt + LD_OFF_LIBNAMES) + i * 8);
+        ls_bit64 nm_len = mo_rd_strlen:nm;
+        ls_bit64 found = 0;
+        ls_bit64 di = 0;
+        loop (; di < nd && found == 0 ; di = di + 1; ;) {
+            ls_bit64 dir = ls_plat_loadu64:(ls_plat_loadu64:(opt + LD_OFF_DIRS) + di * 8);
+            ls_bit64 dir_len = mo_rd_strlen:dir;
+            // 试 .a 然后 .lslib
+            ls_bit64 sbuf = mo_rd_grow_one:(dir_len + nm_len + 32);
+            ls_bit64 nlen = ld_mkname:nm,name_len:nm_len,sfx_kind:0,out:sbuf;
+            ls_bit64 path = mo_rd_grow_one:(dir_len + nlen + 8);
+            ld_join_path:dir,dir_len:dir_len,base:sbuf,base_len:nlen,out:path;
+            or (ld_file_exists:path) {
+                ls_plat_storeu64:(libs + n_libs * 8),v:path;
+                n_libs = n_libs + 1;
+                found = 1;
+            };
+            or (found == 0) {
+                ld_mkname:nm,name_len:nm_len,sfx_kind:1,out:sbuf;
+                ld_join_path:dir,dir_len:dir_len,base:sbuf,base_len:nlen,out:path;
+                or (ld_file_exists:path) {
+                    ls_plat_storeu64:(libs + n_libs * 8),v:path;
+                    n_libs = n_libs + 1;
+                    found = 1;
+                };
+            };
+        };
+        or (found == 0) {
+            mo_rd_print_cstr:"lsld: cannot find -l";
+            mo_rd_print:nm,n:nm_len;
+            mo_rd_print_cstr:"\n";
+            return 0;
+        };
+    };
+    ls_plat_storeu64:(opt + LD_OFF_NLIBS),v:n_libs;
+    return 1;
+}
+
 open ls_bit64 lsld_main:(ls_bit64)argc,argv:(ls_bit64)argv,envp:(ls_bit64)envp{
     mo_rd_arena_init:268435456;
 
@@ -101,8 +434,13 @@ open ls_bit64 lsld_main:(ls_bit64)argc,argv:(ls_bit64)argv,envp:(ls_bit64)envp{
     ls_bit64 opt_addr = opt;
     ld_parse_body:opt_addr,argc:argc,argv:argv,i0:1;
 
-    or (opt.n_inputs == 0) {
-        mo_rd_print_cstr:"usage: lsld <obj...> -o <out> [-v]\n";
+    // 2026-12-18：先展开 -l（-L 目录+库名 → 文件路径）
+    or ((ld_resolve_libs:opt_addr) == 0) {
+        mo_rd_print_cstr:"lsld: library resolve failed\n";
+        return 1;
+    };
+    or (opt.n_inputs == 0 && opt.n_libs == 0) {
+        mo_rd_print_cstr:"usage: lsld <obj...> -o <out> [-v] [-L dir] [-l name] [-U sym] [-e entry]\n";
         return 1;
     };
     or (opt.out_ptr == 0) {
@@ -110,7 +448,7 @@ open ls_bit64 lsld_main:(ls_bit64)argc,argv:(ls_bit64)argv,envp:(ls_bit64)envp{
         return 1;
     };
 
-    // 1. 读所有 .o
+    // 1. 读所有 .o（先 -l 解析出的库，再位置上给的输入）
     MoObjSoA *objs = mo_objs_new:8;
     ls_bit64 i = 0;
     loop (; i < opt.n_inputs ; ; ;) {
@@ -122,6 +460,16 @@ open ls_bit64 lsld_main:(ls_bit64)argc,argv:(ls_bit64)argv,envp:(ls_bit64)envp{
         };
         i = i + 1;
     };
+    ls_bit64 li = 0;
+    loop (; li < opt.n_libs ; ; ;) {
+        ls_bit64 lp = ls_plat_loadu64:(opt.libs + li * 8);
+        ls_bit64 lpl = mo_rd_strlen:lp;
+        or ((mo_read_obj:objs,path_ptr:lp,path_len:lpl) == 0) {
+            mo_rd_print_cstr:"lsld: read_obj(lib) failed\n";
+            return 1;
+        };
+        li = li + 1;
+    };
 
     // 2. 符号合并
     SymSoA *syms = sym_new:;
@@ -129,21 +477,40 @@ open ls_bit64 lsld_main:(ls_bit64)argc,argv:(ls_bit64)argv,envp:(ls_bit64)envp{
         mo_rd_print_cstr:"lsld: sym_merge failed\n";
         return 1;
     };
-    or ((sym_check_undef:syms) == 0) {
+    // 3. 弱符号白名单（-U）：未定义但白名单里的放行（地址 0，调用即崩）
+    WeakSoA *weak = weak_new:;
+    ls_bit64 ui = 0;
+    loop (; ui < opt.n_undefs ; ; ;) {
+        ls_bit64 un = ls_plat_loadu64:(opt.undefs + ui * 8);
+        ls_bit64 unl = mo_rd_strlen:un;
+        weak_add:weak,name_ptr:un,name_len:unl;
+        ui = ui + 1;
+    };
+    or ((sym_check_undef:syms,weak:weak) == 0) {
         mo_rd_print_cstr:"lsld: undefined symbols\n";
         return 1;
     };
 
-    // 3. 找入口 _start
+    // 4. 找入口（-e 指定，默认 _start）
     ls_bit64 _sname = "_start";
-    ls_bit64 start_idx = sym_find_defined:syms,name_ptr:_sname,name_len:6;
+    ls_bit64 _slen = 6;
+    or (opt.entry_ptr != 0) {
+        _sname = opt.entry_ptr;
+        _slen = opt.entry_len;
+    };
+    ls_bit64 start_idx = sym_find_defined:syms,name_ptr:_sname,name_len:_slen;
     or (opt.verbose == 1) {
+        mo_rd_print_cstr:"lsld: ignored flags=";
+        mo_rd_print_int:opt.n_unknown;
+        mo_rd_print_cstr:"\n";
         mo_rd_print_cstr:"lsld: start_idx=";
         mo_rd_print_int:start_idx;
         mo_rd_print_cstr:"\n";
     };
     or (start_idx == (0 - 1)) {
-        mo_rd_print_cstr:"lsld: no _start\n";
+        mo_rd_print_cstr:"lsld: no entry symbol (";
+        mo_rd_print:_sname,n:_slen;
+        mo_rd_print_cstr:")\n";
         return 1;
     };
 

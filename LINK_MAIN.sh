@@ -1,6 +1,6 @@
 #!/bin/bash
 # ============================================================
-# LianShan_Linker / MAIN.sh
+# LianShan_Linker / LINK_MAIN.sh
 #
 #   第一步：GCC_ls_bin 编译链接器 → ls_link_C.a / ls_link_C.lslib / LSL_C
 #   第二步：main_ls_bin4 编译链接器 → ls_link.a / ls_link.lslib / LSL
@@ -11,9 +11,9 @@
 #   第五步：提交 git
 #   第六步：把 ls_link.a / ls_link.lslib / LSL 复制到 9 个兄弟工程
 #
-#   用法：bash MAIN.sh
-#   cd /Users/zihua/Desktop/LianShan_Linker && bash MAIN.sh
-#   cd /Users/zihua/Desktop/LianShan_Linker && bash MAIN.sh --no-git
+#   用法：bash LINK_MAIN.sh
+#   cd /Users/zihua/Desktop/LianShan_Linker && bash LINK_MAIN.sh
+#   cd /Users/zihua/Desktop/LianShan_Linker && bash LINK_MAIN.sh --no-git
 # ============================================================
 set -u
 
@@ -284,7 +284,7 @@ else
         if git -C "$ROOT" diff --cached --quiet; then
             echo "工作区无改动，无需提交"
         else
-            git -C "$ROOT" commit -m "chore(linker): MAIN.sh 产出并同步 ls_link 主文件" 2>&1
+            git -C "$ROOT" commit -m "chore(linker): LINK_MAIN.sh 产出并同步 ls_link 主文件" 2>&1
             git -C "$ROOT" log --oneline -1 2>&1
         fi
     } > "$GIT_LOG" 2>&1

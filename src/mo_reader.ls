@@ -468,5 +468,17 @@ open ls_bit64 mo_rd_strlen:(ls_bit64)s{ return ls_strlen:s; }
 open ls_bit64 mo_rd_open:(ls_bit64)p,f:(ls_bit64)f,m:(ls_bit64)m{ return ls_open:p,f:f,m:m; }
 open ls_bit64 mo_rd_close:(ls_bit64)fd{ return ls_close:fd; }
 open ls_bit64 mo_rd_alloc_p:(ls_bit64)n{ return ls_alloc_p:n; }
+// 拷贝 n 字节到新分配区（2026-12-18：给 -Wl,-U/-L/-l 参数切片用）
+open ls_bit64 mo_rd_alloc_copy:(ls_bit64)src,n:(ls_bit64)n{
+    ls_bit64 d = ls_alloc_p:(n + 1);
+    ls_bit64 k = 0;
+    loop (; k < n ; ; ;) {
+        ls_bit64 c = ls_plat_load1:(src + k);
+        ls_plat_store1:(d + k),v:c;
+        k = k + 1;
+    };
+    ls_plat_store1:(d + n),v:0;
+    return d;
+}
 open ls_bit64 mo_rd_argv:(ls_bit64)a,i:(ls_bit64)i{ return ls_argv_at:a,i:i; }
 open ls_bit64 mo_rd_arena_init:(ls_bit64)n{ return ls_arena_init:n; }
