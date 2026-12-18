@@ -15,6 +15,13 @@
 #   cd /Users/zihua/Desktop/LianShan_Linker && bash LINK_MAIN.sh
 #   cd /Users/zihua/Desktop/LianShan_Linker && bash LINK_MAIN.sh --no-git
 #
+#   启动项目：链接器
+#   链接器文件目录：`/Users/zihua/Desktop/LianShan_Linker/*.*`
+#   本轮窗口对话全是本目录内容，后边的对话我就不在一一重复。
+#   查看测试报告：`/Users/zihua/Desktop/LianShan_Linker/LINK_MAIN_TestReport.md`
+#   根据报告修改bug，无论是否修改完成或碰到越界问题都要汇报给我。你不要测试和越界修改。
+#
+
 # ============================================================
 set -u
 
