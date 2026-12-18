@@ -2,8 +2,7 @@
 // Mach-O 格式常量（x86_64 macOS）
 //
 // 只列 lsld 用到的子集：header / segment / symtab / nlist / relocation /
-// LC_MAIN。dyld 相关的（LC_LOAD_DYLIB / LC_DYLD_INFO）**不列**——连山产物
-// 无外部依赖，不走 dyld。
+// LC_MAIN / LC_LOAD_DYLIB（G1，2026-12-18 补）/ LC_ID_DYLIB。
 //
 // 规避坑：
 //   - 全部是模块级 open const，初值可编译期折叠
@@ -16,6 +15,7 @@ open const ls_bit64 MH_MAGIC_64    = 0xFEEDFACF;
 open const ls_bit64 MH_CIGAM_64    = 0xCFFAEDFE;
 open const ls_bit64 MH_OBJECT      = 1;          // .o
 open const ls_bit64 MH_EXECUTE     = 2;          // 可执行
+open const ls_bit64 MH_DYLIB       = 6;          // .lslib / .dylib（G1）
 
 // ===== cputype =====
 open const ls_bit64 CPU_TYPE_X86_64   = 0x01000007;
@@ -31,6 +31,9 @@ open const ls_bit64 LC_DYSYMTAB      = 0x0B;
 open const ls_bit64 LC_MAIN          = 0x80000028;
 open const ls_bit64 LC_BUILD_VERSION = 0x32;
 open const ls_bit64 LC_UNIXTHREAD    = 0x05;
+// 2026-12-18（G1）：.lslib / dylib 相关
+open const ls_bit64 LC_LOAD_DYLIB    = 0x0C;
+open const ls_bit64 LC_ID_DYLIB      = 0x0D;
 
 // ===== section flags =====
 open const ls_bit64 S_REGULAR        = 0x0;

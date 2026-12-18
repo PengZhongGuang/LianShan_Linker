@@ -6,6 +6,7 @@ module ld_main;
 import mo_format;
 import mo_reader;
 import mo_symtab;
+import mo_dylib;
 import ld_layout;
 import mo_reloc;
 import mo_writer;
@@ -35,6 +36,7 @@ open bitGroup LdOptions {
     ls_bit64 n_unknown;      // 不认识的 flag 数（非致命，verbose 打印）
     ls_bit64 libs;           // 解析出的库文件路径数组（-l 展开后）
     ls_bit64 n_libs;
+    ls_bit64 lib_kinds;      // 每库 0=.a 1=.lslib（G1）
 }
 
 open LdOptions *ld_opts_new:(){
@@ -55,6 +57,7 @@ open LdOptions *ld_opts_new:(){
     o.n_unknown = 0;
     o.libs = mo_rd_alloc_p:(32 * 8);
     o.n_libs = 0;
+    o.lib_kinds = mo_rd_alloc_p:(32 * 8);
     return o;
 }
 
@@ -72,6 +75,7 @@ open const ls_bit64 LD_OFF_ENTRY_LEN = 96;
 open const ls_bit64 LD_OFF_NUNKNOWN  = 104;
 open const ls_bit64 LD_OFF_LIBS      = 112;
 open const ls_bit64 LD_OFF_NLIBS     = 120;
+open const ls_bit64 LD_OFF_LIBKINDS  = 128;   // 0=.a，1=.lslib（G1，2026-12-18）
 
 // 解析：lsld in1.o in2.o ... -o out [-v]
 open ls_bit64 ld_is_flag:(ls_bit64)arg,alen:(ls_bit64)alen,ch:(ls_bit64)ch{
@@ -373,7 +377,9 @@ open ls_bit64 ld_mkname:(ls_bit64)name,name_len:(ls_bit64)name_len,sfx_kind:(ls_
 // 该路径文件是否存在（open 成功即算）
 open ls_bit64 ld_file_exists:(ls_bit64)path{
     ls_bit64 fd = ls_plat_open:path,flags:0,mode:0;
-    or (fd < 0) { return 0; };
+    // ls_bit64 无符号：fd < 0 恒假（铁律 #9）。ls_plat_open 失败返回 -2（高位全 1），
+    // 成功返回小非负 fd。判「负」用 fd 是否大于一个大阈值。
+    or (fd > 1000000) { return 0; };
     ls_plat_close:fd;
     return 1;
 }
@@ -388,6 +394,7 @@ open ls_bit64 ld_resolve_libs:(ls_bit64)opt{
         return 0;
     };
     ls_bit64 libs = ls_plat_loadu64:(opt + LD_OFF_LIBS);
+    ls_bit64 kinds = ls_plat_loadu64:(opt + LD_OFF_LIBKINDS);
     ls_bit64 n_libs = ls_plat_loadu64:(opt + LD_OFF_NLIBS);
     ls_bit64 i = 0;
     loop (; i < nl ; i = i + 1; ;) {
@@ -403,18 +410,20 @@ open ls_bit64 ld_resolve_libs:(ls_bit64)opt{
             // 试 .a 然后 .lslib
             ls_bit64 sbuf = mo_rd_grow_one:(dir_len + nm_len + 32);
             ls_bit64 nlen = ld_mkname:nm,name_len:nm_len,sfx_kind:0,out:sbuf;
-            ls_bit64 path = mo_rd_grow_one:(dir_len + nlen + 8);
+            ls_bit64 path = mo_rd_grow_one:(dir_len + nm_len + 24);
             ld_join_path:dir,dir_len:dir_len,base:sbuf,base_len:nlen,out:path;
             or (ld_file_exists:path) {
                 ls_plat_storeu64:(libs + n_libs * 8),v:path;
+                ls_plat_storeu64:(kinds + n_libs * 8),v:0;
                 n_libs = n_libs + 1;
                 found = 1;
             };
             or (found == 0) {
-                ld_mkname:nm,name_len:nm_len,sfx_kind:1,out:sbuf;
+                nlen = ld_mkname:nm,name_len:nm_len,sfx_kind:1,out:sbuf;
                 ld_join_path:dir,dir_len:dir_len,base:sbuf,base_len:nlen,out:path;
                 or (ld_file_exists:path) {
                     ls_plat_storeu64:(libs + n_libs * 8),v:path;
+                    ls_plat_storeu64:(kinds + n_libs * 8),v:1;
                     n_libs = n_libs + 1;
                     found = 1;
                 };
@@ -469,9 +478,14 @@ open ls_bit64 lsld_main:(ls_bit64)argc,argv:(ls_bit64)argv,envp:(ls_bit64)envp{
     loop (; li < opt.n_libs ; ; ;) {
         ls_bit64 lp = ls_plat_loadu64:(opt.libs + li * 8);
         ls_bit64 lpl = mo_rd_strlen:lp;
-        or ((mo_read_obj:objs,path_ptr:lp,path_len:lpl) == 0) {
-            mo_rd_print_cstr:"lsld: read_obj(lib) failed\n";
-            return 1;
+        ls_bit64 lk = ls_plat_loadu64:(opt.lib_kinds + li * 8);
+        // G1（2026-12-18）：.lslib 不进 obj 池（不做布局），改由 mo_dylib_merge
+        //   在符号阶段贡献导出符号；只有 .a 才当 obj 读
+        or (lk == 0) {
+            or ((mo_read_obj:objs,path_ptr:lp,path_len:lpl) == 0) {
+                mo_rd_print_cstr:"lsld: read_obj(lib) failed\n";
+                return 1;
+            };
         };
         li = li + 1;
     };
@@ -481,6 +495,22 @@ open ls_bit64 lsld_main:(ls_bit64)argc,argv:(ls_bit64)argv,envp:(ls_bit64)envp{
     or ((sym_merge_all:objs,syms:syms) == 0) {
         mo_rd_print_cstr:"lsld: sym_merge failed\n";
         return 1;
+    };
+    // 2.5 G1：把 .lslib 的导出符号并进符号表（只收名字，不分配地址）
+    ls_bit64 di2 = 0;
+    loop (; di2 < opt.n_libs ; ; ;) {
+        ls_bit64 dlp = ls_plat_loadu64:(opt.libs + di2 * 8);
+        ls_bit64 dlpl = mo_rd_strlen:dlp;
+        ls_bit64 dlk = ls_plat_loadu64:(opt.lib_kinds + di2 * 8);
+        or (dlk == 1) {
+            ls_bit64 drc = mo_dylib_merge:syms,path_ptr:dlp,path_len:dlpl;
+            or (opt.verbose == 1 && drc == 1) {
+                mo_rd_print_cstr:"lsld: dylib ";
+                mo_rd_print:dlp,n:dlpl;
+                mo_rd_print_cstr:"\n";
+            };
+        };
+        di2 = di2 + 1;
     };
     // 3. 弱符号白名单（-U）：未定义但白名单里的放行（地址 0，调用即崩）
     WeakSoA *weak = weak_new:;

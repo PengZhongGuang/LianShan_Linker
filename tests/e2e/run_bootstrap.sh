@@ -30,7 +30,7 @@ clang -c "$ROOT/libs/start_host.s"    -o "$WORK/start_host.o"    2>/dev/null || 
 clang -c "$ROOT/libs/start_lslink.s"  -o "$WORK/start_lslink.o"  2>/dev/null || { echo "编 start_lslink.s 失败"; exit 1; }
 
 # 1. 铺平 src + 门面，编 lslink.o
-for m in mo_format mo_reader mo_symtab mo_reloc ld_layout mo_writer ld_main ld_api lslink; do
+for m in mo_format mo_reader mo_symtab mo_dylib mo_reloc ld_layout mo_writer ld_main ld_api lslink; do
   cp "$ROOT/src/$m.ls" "$WORK/$m.ls"
 done
 cp "$ROOT/libs/ls_platform.ls" "$WORK/ls_platform.ls"

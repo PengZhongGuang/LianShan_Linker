@@ -38,7 +38,7 @@ comp() {
 }
 
 # 1. 编 lslink 本体（需要门面在 cwd + --module-dir 铺平 src）
-for m in mo_format mo_reader mo_symtab mo_reloc ld_layout mo_writer ld_main ld_api lslink; do
+for m in mo_format mo_reader mo_symtab mo_dylib mo_reloc ld_layout mo_writer ld_main ld_api lslink; do
   cp "$ROOT/src/$m.ls" "$WORK/$m.ls"
 done
 cp "$ROOT/libs/ls_platform.ls" "$WORK/ls_platform.ls"

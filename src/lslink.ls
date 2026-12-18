@@ -6,6 +6,7 @@ module lslink;
 import mo_format;
 import mo_reader;
 import mo_symtab;
+import mo_dylib;
 import ld_layout;
 import mo_reloc;
 import mo_writer;
