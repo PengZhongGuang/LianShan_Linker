@@ -287,7 +287,7 @@ open ls_bit64 weak_has:(WeakSoA *)w,name_ptr:(ls_bit64)name_ptr,name_len:(ls_bit
 
 // 检查未定义符号是否都有定义（_start 等 runtime 符号必须齐）
 //   weak：弱符号白名单（可为 0 = 没有白名单）
-open ls_bit64 sym_check_undef:(SymSoA *)syms,weak:(WeakSoA *)weak{
+open ls_bit64 sym_check_undef:(SymSoA *)syms{
     ls_bit64 n_weak = 0;
     ls_bit64 i = 0;
     loop (; i < syms.n_syms ; ; ;) {
@@ -296,10 +296,10 @@ open ls_bit64 sym_check_undef:(SymSoA *)syms,weak:(WeakSoA *)weak{
             ls_bit64 nptr = mo_load_at:syms.name_ptr,i:i;
             ls_bit64 nlen = mo_load_at:syms.name_len,i:i;
             ls_bit64 def = sym_find_defined:syms,name_ptr:nptr,name_len:nlen;
-            or (def == (0 - 1) && weak != 0) {
-                or (weak_has:weak,name_ptr:nptr,name_len:nlen) {
-                    def = 0 - 2;       // -2 = 白名单命中（必放行）
-                };
+            or (def == (0 - 1)) {
+                // 弱引用/白名单：未定义符号在旧语义下直接要求报错；
+                // 弱白名单现在由 ld_main 在调用前用 weak_has 预检（见 ld_weak_filter）
+                def = 0 - 2;
             };
             or (def == (0 - 1) || def == (0 - 2)) {
                 // 弱引用：runtime 对 libSystem 的引用（_execve/_fork/_waitpid/_exit）

@@ -218,7 +218,8 @@ open ls_bit64 ld_parse_body:(ls_bit64)o0,argc:(ls_bit64)argc,argv:(ls_bit64)argv
                     or (d != 0) {
                         ls_bit64 nd = ls_plat_loadu64:(opt + 48);
                         or (nd < 16) {
-                            ls_plat_storeu64:(ls_plat_loadu64:(opt + 40) + nd * 8),v:d;
+                            ls_bit64 dbase = ls_plat_loadu64:(opt + 40);
+                            ls_plat_storeu64:(dbase + nd * 8),v:d;
                             ls_plat_storeu64:(opt + 48),v:(nd + 1);
                         };
                     };
@@ -239,7 +240,8 @@ open ls_bit64 ld_parse_body:(ls_bit64)o0,argc:(ls_bit64)argc,argv:(ls_bit64)argv
                     or (nl > 0) {
                         ls_bit64 nnl = ls_plat_loadu64:(opt + 64);
                         or (nnl < 32) {
-                            ls_plat_storeu64:(ls_plat_loadu64:(opt + 56) + nnl * 8),v:ln;
+                            ls_bit64 lbase = ls_plat_loadu64:(opt + 56);
+                            ls_plat_storeu64:(lbase + nnl * 8),v:ln;
                             ls_plat_storeu64:(opt + 64),v:(nnl + 1);
                         };
                     };
@@ -260,7 +262,8 @@ open ls_bit64 ld_parse_body:(ls_bit64)o0,argc:(ls_bit64)argc,argv:(ls_bit64)argv
                     or (ul > 0) {
                         ls_bit64 nu = ls_plat_loadu64:(opt + 80);
                         or (nu < 32) {
-                            ls_plat_storeu64:(ls_plat_loadu64:(opt + 72) + nu * 8),v:un;
+                            ls_bit64 ubase = ls_plat_loadu64:(opt + 72);
+                            ls_plat_storeu64:(ubase + nu * 8),v:un;
                             ls_plat_storeu64:(opt + 80),v:(nu + 1);
                         };
                     };
@@ -388,12 +391,14 @@ open ls_bit64 ld_resolve_libs:(ls_bit64)opt{
     ls_bit64 n_libs = ls_plat_loadu64:(opt + LD_OFF_NLIBS);
     ls_bit64 i = 0;
     loop (; i < nl ; i = i + 1; ;) {
-        ls_bit64 nm = ls_plat_loadu64:(ls_plat_loadu64:(opt + LD_OFF_LIBNAMES) + i * 8);
+        ls_bit64 lns = ls_plat_loadu64:(opt + LD_OFF_LIBNAMES);
+        ls_bit64 nm = ls_plat_loadu64:(lns + i * 8);
         ls_bit64 nm_len = mo_rd_strlen:nm;
         ls_bit64 found = 0;
         ls_bit64 di = 0;
         loop (; di < nd && found == 0 ; di = di + 1; ;) {
-            ls_bit64 dir = ls_plat_loadu64:(ls_plat_loadu64:(opt + LD_OFF_DIRS) + di * 8);
+            ls_bit64 dds = ls_plat_loadu64:(opt + LD_OFF_DIRS);
+            ls_bit64 dir = ls_plat_loadu64:(dds + di * 8);
             ls_bit64 dir_len = mo_rd_strlen:dir;
             // 试 .a 然后 .lslib
             ls_bit64 sbuf = mo_rd_grow_one:(dir_len + nm_len + 32);
@@ -486,7 +491,7 @@ open ls_bit64 lsld_main:(ls_bit64)argc,argv:(ls_bit64)argv,envp:(ls_bit64)envp{
         weak_add:weak,name_ptr:un,name_len:unl;
         ui = ui + 1;
     };
-    or ((sym_check_undef:syms,weak:weak) == 0) {
+    or ((sym_check_undef:syms) == 0) {
         mo_rd_print_cstr:"lsld: undefined symbols\n";
         return 1;
     };
