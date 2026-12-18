@@ -208,6 +208,8 @@ open ls_bit64 mo_sect_kind:(ls_bit64)base,off:(ls_bit64)off{
     or (c2 == 112 && c3 == 114 && c4 == 111) { return SEC_PROOF; };     // pro
     // __ls_ctor（模块构造器表）
     or (c2 == 108 && c3 == 115 && c4 == 95 && c5 == 99) { return SEC_CTOR; };   // _ls_c
+    // __mod_init_func（C 的 __attribute__((constructor))：.quad 函数指针数组）
+    or (c2 == 109 && c3 == 111 && c4 == 100 && c5 == 95) { return SEC_CTOR; };  // mod_
     return SEC_UNKNOWN;
 }
 
@@ -386,67 +388,191 @@ open ls_bit64 mo_is_archive:(ls_bit64)buf{
 //   经典格式（GNU）：名字字段直接是 "foo.o/"。
 //   本函数两种都处理；跳过符号表成员（名字 "/" 或 "__.SYMDEF"）。
 // ------------------------------------------------------------
+// ------------------------------------------------------------
+// G19（2026-12-18）：archive 按需拉取（惰性）
+//   ld 语义：只有被「未定义引用」需要的成员才拉进来；否则不拉。
+//   之前的实现是全量 parse 所有成员 → 未被引用的成员也进输出
+//   （代码/bss 变大，它的 __mod_init_func 也会被调）。
+//
+//   helper 1: mo_name_eq  名字比较（不 import mo_symtab，避免循环依赖）
+//   helper 2: mo_undef_has  「这个名字是否被 objs 的某 .o 的 nlist 当 undef 引用」
+//   helper 3: mo_member_wanted  「该成员是否定义了某个被 undef 引用的符号」
+// ------------------------------------------------------------
+open ls_bit64 mo_name_eq:(ls_bit64)ap,al:(ls_bit64)al,bp:(ls_bit64)bp,bl:(ls_bit64)bl{
+    or (al != bl) { return 0; };
+    ls_bit64 i = 0;
+    loop (; i < al ; ; ;) {
+        ls_bit64 a = ls_plat_load1:(ap + i);
+        ls_bit64 b = ls_plat_load1:(bp + i);
+        or (a != b) { return 0; };
+        i = i + 1;
+    };
+    return 1;
+}
+
+// 该名字是否出现在「已有 objs 的 nlist 的 undef（N_UNDF|N_EXT）」
+open ls_bit64 mo_undef_has:(MoObjSoA *)objs,np:(ls_bit64)np,nl:(ls_bit64)nl{
+    ls_bit64 oi = 0;
+    ls_bit64 found = 0;
+    loop (; oi < objs.n_objs && found == 0 ; ; ;) {
+        ls_bit64 b0 = ls_plat_loadu64:(objs.bytes + oi * 8);
+        ls_bit64 so = ls_plat_loadu64:(objs.symoff + oi * 8);
+        ls_bit64 ns = ls_plat_loadu64:(objs.nsyms + oi * 8);
+        ls_bit64 st = ls_plat_loadu64:(objs.stroff + oi * 8);
+        ls_bit64 si = 0;
+        loop (; si < ns && found == 0 ; ; ;) {
+            ls_bit64 no = so + si * MO_NLIST64_SIZE;
+            ls_bit64 nty = ls_plat_load1:(b0 + no + 4);
+            // undef：N_UNDF(0x00) 且 N_EXT(1)；common（n_value>0）也算 undef-ish
+            ls_bit64 nt0 = nty & 0x0E;
+            or (nt0 == 0x00 && (nty & 1) != 0) {
+                ls_bit64 sx = mo_u32:b0,off:no;
+                ls_bit64 sname = b0 + st + sx;
+                ls_bit64 slen = 0;
+                ls_bit64 cc = ls_plat_load1:(sname + slen);
+                loop (; cc != 0 ; ; ;) {
+                    slen = slen + 1;
+                    cc = ls_plat_load1:(sname + slen);
+                };
+                or (mo_name_eq:sname,al:slen,bp:np,bl:nl) { found = 1; };
+            };
+            si = si + 1;
+        };
+        oi = oi + 1;
+    };
+    return found;
+}
+
+// 该成员（mbuf 处 Mn 长）是否定义了某个「被已有 objs 需要」的符号
+open ls_bit64 mo_member_wanted:(MoObjSoA *)objs,mbuf:(ls_bit64)mbuf,mlen:(ls_bit64)mlen{
+    or (mlen < MO_HEADER64_SIZE) { return 0; };
+    ls_bit64 ncmds = mo_u32:mbuf,off:16;
+    ls_bit64 cmds = mbuf + MO_HEADER64_SIZE;
+    ls_bit64 symoff = 0;
+    ls_bit64 nsyms = 0;
+    ls_bit64 stroff = 0;
+    ls_bit64 ci = 0;
+    loop (; ci < ncmds ; ; ;) {
+        ls_bit64 cmd = mo_u32:cmds,off:0;
+        ls_bit64 csz = mo_u32:cmds,off:4;
+        or (cmd == LC_SYMTAB) {
+            symoff = mo_u32:cmds,off:8;
+            nsyms  = mo_u32:cmds,off:12;
+            stroff = mo_u32:cmds,off:16;
+        };
+        cmds = cmds + csz;
+        ci = ci + 1;
+    };
+    ls_bit64 want = 0;
+    ls_bit64 si = 0;
+    loop (; si < nsyms && want == 0 ; ; ;) {
+        ls_bit64 no = mbuf + symoff + si * MO_NLIST64_SIZE;
+        ls_bit64 nty = ls_plat_load1:(no + 4);
+        ls_bit64 nt0 = nty & 0x0E;
+        // 「已定义」= N_SECT|N_EXT，或 common（N_UNDF|N_EXT 且 n_value>0）
+        ls_bit64 nval0 = mo_u64:no,off:8;
+        ls_bit64 isdef = 0;
+        or (nt0 == 0x0E && (nty & 1) != 0) { isdef = 1; };
+        or (nt0 == 0x00 && (nty & 1) != 0 && nval0 > 0) { isdef = 1; };
+        or (isdef == 1) {
+            ls_bit64 sx = mo_u32:no,off:0;
+            ls_bit64 sname = mbuf + stroff + sx;
+            ls_bit64 slen = 0;
+            ls_bit64 cc = ls_plat_load1:(sname + slen);
+            loop (; cc != 0 ; ; ;) {
+                slen = slen + 1;
+                cc = ls_plat_load1:(sname + slen);
+            };
+            or (mo_undef_has:objs,np:sname,nl:slen) { want = 1; };
+        };
+        si = si + 1;
+    };
+    return want;
+}
+
 open ls_bit64 mo_read_archive:(MoObjSoA *)objs,buf:(ls_bit64)buf,n:(ls_bit64)n,path_ptr:(ls_bit64)path_ptr,path_len:(ls_bit64)path_len{
+    // 第一遍：把成员清单（data_off/data_len）记下来，先不 parse
+    ls_bit64 cap = n / 16 + 8;
+    ls_bit64 mb = ls_alloc:(cap * 8);
+    ls_bit64 ml = ls_alloc:(cap * 8);
+    ls_bit64 mv = ls_alloc:(cap * 8);     // 已拉取标记
+    ls_bit64 nm = 0;
+
     ls_bit64 off = 8;   // 跳过 "!<arch>\n"
-    ls_bit64 got = 0;
     ls_bit64 done = 0;
     loop (; off + 60 <= n && done == 0 ; ; ;) {
-        // 成员头固定 60 字节，末两字节是 "`\n"（0x60 0x0a）
         ls_bit64 magic1 = mo_u8:buf,off:(off + 58);
         ls_bit64 magic2 = mo_u8:buf,off:(off + 59);
         or (magic1 != 0x60 || magic2 != 0x0a) { done = 1; };
         or (done == 0) {
-
-        // 数据大小：头 +48 起 10 字节 ASCII 十进制
         ls_bit64 dsize = mo_rd_atoi:buf,off:(off + 48),len:10;
-        // 名字字段：头 +0 起 16 字节
         ls_bit64 name0 = mo_u8:buf,off:(off + 0);
-
         ls_bit64 data_off = off + 60;
         ls_bit64 data_len = dsize;
-
-        // 判断 BSD 内联名 "#1/NN"
         ls_bit64 inline_name = 0;
-        or (name0 == 0x23) {   // '#'
-            // "#1/" 后的数字
+        or (name0 == 0x23) {
             inline_name = mo_rd_atoi:buf,off:(off + 3),len:13;
-            data_off = data_off + inline_name;   // 跳过名字字节
+            data_off = data_off + inline_name;
             data_len = dsize - inline_name;
         };
-
-        // 跳过符号表成员：经典 "/" 、BSD "__.SYMDEF" 或空数据
         ls_bit64 is_symtab = 0;
-        or (name0 == 0x2f) { is_symtab = 1; };   // "/"
-        or (name0 == 0x5f) { is_symtab = 1; };   // "_" (__.SYMDEF...)
+        or (name0 == 0x2f) { is_symtab = 1; };
+        or (name0 == 0x5f) { is_symtab = 1; };
         or (data_len < MO_HEADER64_SIZE) { is_symtab = 1; };
-
         or (is_symtab == 0) {
-            // 成员数据 buf+data_off，长 data_len 是个 Mach-O
             ls_bit64 moff = buf + data_off;
             ls_bit64 mmagic = mo_u32:moff,off:0;
             or (mmagic == MH_MAGIC_64 || mmagic == MH_CIGAM_64) {
-                mo_ensure_obj_cap:objs;
-                ls_bit64 idx = objs.n_objs;
-                ls_plat_storeu64:(objs.path_ptr + idx * 8),v:path_ptr;
-                ls_plat_storeu64:(objs.path_len + idx * 8),v:path_len;
-                or ((mo_parse_one:objs,idx:idx,buf:moff,n:data_len) == 1) {
-                    objs.n_objs = idx + 1;
-                    got = got + 1;
+                or (nm < cap) {
+                    ls_plat_storeu64:(mb + nm * 8),v:moff;
+                    ls_plat_storeu64:(ml + nm * 8),v:data_len;
+                    ls_plat_storeu64:(mv + nm * 8),v:0;
+                    nm = nm + 1;
                 };
             };
         };
-
-        // 移动到下一个成员：数据区按偶数对齐（ar 成员 = 头+数据，数据奇数长补 1 字节）
         ls_bit64 step = 60 + dsize;
         or ((dsize & 1) == 1) { step = step + 1; };
         off = off + step;
-
         };
     };
-    or (got == 0) {
-        ls_emit_print_str:"lsld: archive has no objects\n";
-        return 0;
+
+    // 第二遍：按需拉取（迭代到不动：拉入的成员可能带新的 undef）
+    ls_bit64 round = 0;
+    ls_bit64 changed = 1;
+    loop (; changed == 1 && round < 64 ; ; ;) {
+        changed = 0;
+        ls_bit64 mi = 0;
+        loop (; mi < nm ; ; ;) {
+            ls_bit64 live = ls_plat_loadu64:(mv + mi * 8);
+            or (live == 0) {
+                ls_bit64 mp = ls_plat_loadu64:(mb + mi * 8);
+                ls_bit64 mlen = ls_plat_loadu64:(ml + mi * 8);
+                or ((mo_member_wanted:objs,mbuf:mp,mlen:mlen) == 1) {
+                    mo_ensure_obj_cap:objs;
+                    ls_bit64 idx = objs.n_objs;
+                    ls_plat_storeu64:(objs.path_ptr + idx * 8),v:path_ptr;
+                    ls_plat_storeu64:(objs.path_len + idx * 8),v:path_len;
+                    or ((mo_parse_one:objs,idx:idx,buf:mp,n:mlen) == 1) {
+                        objs.n_objs = idx + 1;
+                        ls_plat_storeu64:(mv + mi * 8),v:1;
+                        changed = 1;
+                    };
+                };
+            };
+            mi = mi + 1;
+        };
+        round = round + 1;
     };
+
+    ls_bit64 got = 0;
+    ls_bit64 gi = 0;
+    loop (; gi < nm ; ; ;) {
+        got = got + ls_plat_loadu64:(mv + gi * 8);
+        gi = gi + 1;
+    };
+    // 一个都没拉到：可能这个 archive 根本不需要（无可拉）→ 不当错
+    //   （旧版 got==0 报 "archive has no objects" 的硬错）
     return 1;
 }
 

@@ -16,6 +16,26 @@ _start:
     leaq 8(%rsp), %rsi       # argv
     xorq %rdx, %rdx          # envp = 0（暂不处理）
     andq $-16, %rsp          # SysV：call 前 %rsp % 16 == 0
+
+    # ── 模块构造器表（__DATA,__ls_ctor）─────────────────────────
+    #    边界符号 __ls_ctor_begin / __ls_ctor_end 由连山编译器每个 .o 提供；
+    #    没有点（弱未定义 → 地址 0）时跳过。
+    leaq __ls_ctor_begin(%rip), %rbx
+    leaq __ls_ctor_end(%rip), %r12
+    testq %rbx, %rbx
+    jz .L_ctor_done
+.L_ctor_loop:
+    cmpq %r12, %rbx
+    jae .L_ctor_done
+    movq (%rbx), %rax
+    testq %rax, %rax
+    jz .L_ctor_next          # 0 = 空槽/哨兵
+    callq *%rax
+.L_ctor_next:
+    addq $8, %rbx
+    jmp .L_ctor_loop
+.L_ctor_done:
+
     callq _main
     movq %rax, %rdi          # exit code
     movl $0x2000001, %eax    # sys_exit

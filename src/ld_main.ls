@@ -37,6 +37,8 @@ open bitGroup LdOptions {
     ls_bit64 libs;           // 解析出的库文件路径数组（-l 展开后）
     ls_bit64 n_libs;
     ls_bit64 lib_kinds;      // 每库 0=.a 1=.lslib（G1）
+    ls_bit64 map_ptr;        // -map <file>（G13）
+    ls_bit64 map_len;
 }
 
 open LdOptions *ld_opts_new:(){
@@ -58,6 +60,8 @@ open LdOptions *ld_opts_new:(){
     o.libs = mo_rd_alloc_p:(32 * 8);
     o.n_libs = 0;
     o.lib_kinds = mo_rd_alloc_p:(32 * 8);
+    o.map_ptr = 0;
+    o.map_len = 0;
     return o;
 }
 
@@ -76,6 +80,8 @@ open const ls_bit64 LD_OFF_NUNKNOWN  = 104;
 open const ls_bit64 LD_OFF_LIBS      = 112;
 open const ls_bit64 LD_OFF_NLIBS     = 120;
 open const ls_bit64 LD_OFF_LIBKINDS  = 128;   // 0=.a，1=.lslib（G1，2026-12-18）
+open const ls_bit64 LD_OFF_MAP_PTR   = 136;   // -map（G13，2026-12-18）
+open const ls_bit64 LD_OFF_MAP_LEN   = 144;
 
 // 解析：lsld in1.o in2.o ... -o out [-v]
 open ls_bit64 ld_is_flag:(ls_bit64)arg,alen:(ls_bit64)alen,ch:(ls_bit64)ch{
@@ -164,6 +170,25 @@ open ls_bit64 ld_wl_flag:(ls_bit64)opt,arg:(ls_bit64)arg,alen:(ls_bit64)alen{
                 ls_bit64 lptr = ls_plat_loadu64:(opt + 56);
                 ls_bit64 lc = ls_plat_loadu64:(opt + 64);
                 ls_bit64 unused_l = ld_wl_take:opt,arg:arg,seg_e:e,alen:alen,slot_ptr:lptr,slot_cnt_ptr:(opt + 64),cap:32,as_entry:0;
+            };
+        };
+        // -map（-Wl,-map,<file>）→ 记到 opt+136/144
+        or (slen == 4) {
+            ls_bit64 t0 = ls_plat_load1:(arg + pos);
+            ls_bit64 t1 = ls_plat_load1:(arg + pos + 1);
+            ls_bit64 t2 = ls_plat_load1:(arg + pos + 2);
+            ls_bit64 t3 = ls_plat_load1:(arg + pos + 3);
+            or (t0 == 45 && t1 == 109 && t2 == 97 && t3 == 112) {
+                ls_bit64 mup = e + 1;
+                or (mup < alen) {
+                    ls_bit64 mne = ld_wl_seg_end:arg,alen:alen,s:mup;
+                    ls_bit64 mlen = mne - mup;
+                    or (mlen > 0) {
+                        ls_bit64 mcp = mo_rd_alloc_copy:(arg + mup),n:mlen;
+                        ls_plat_storeu64:(opt + 136),v:mcp;
+                        ls_plat_storeu64:(opt + 144),v:mlen;
+                    };
+                };
             };
         };
         or (e >= alen) { done = 1; };
@@ -287,6 +312,22 @@ open ls_bit64 ld_parse_body:(ls_bit64)o0,argc:(ls_bit64)argc,argv:(ls_bit64)argv
                     ls_plat_storeu64:(opt + 88),v:en;
                     ls_bit64 enl = mo_rd_strlen:en;
                     ls_plat_storeu64:(opt + 96),v:enl;
+                };
+            };
+            // -map <file> / -mapfile（G13，2026-12-18）
+            or (handled == 0 && alen >= 4 && (ls_plat_load1:(arg + 1)) == 109 && (ls_plat_load1:(arg + 2)) == 97 && (ls_plat_load1:(arg + 3)) == 112) {
+                handled = 1;
+                ls_bit64 mp = 0;
+                or (alen > 4) { mp = arg + 4; };
+                or (alen == 4) {
+                    ls_bit64 mi = i + 1;
+                    or (mi < argc) { mp = mo_rd_argv:argv,i:mi; };
+                    has_extra = 1;
+                };
+                or (mp != 0) {
+                    ls_plat_storeu64:(opt + 136),v:mp;
+                    ls_bit64 ml = mo_rd_strlen:mp;
+                    ls_plat_storeu64:(opt + 144),v:ml;
                 };
             };
             // -Wl,...（G2/G4/G7）：-e / -U / -L / -l 提取；其余忽略
@@ -440,6 +481,116 @@ open ls_bit64 ld_resolve_libs:(ls_bit64)opt{
     return 1;
 }
 
+
+// ============================================================
+// G13（2026-12-18）：-map <file> 链接映射输出
+//   格式：
+//     # lsld map
+//     entry <name> 0x<addr>
+//     <addr> T <name>
+//     <addr> U <name>     (weak-undef)
+//   符号按 name 排序（简单插入排序的稳定性不重要，用 n^2 选择即可）
+// ============================================================
+
+// 把 v 写成 "0x" + 小写十六进制到 out（返回长度）
+open ls_bit64 ld_hex:(ls_bit64)v,out:(ls_bit64)out{
+    ls_bit64 digits = 0;
+    ls_bit64 t = v;
+    loop (; t > 0 ; t = t >> 4; ;) { digits = digits + 1; };
+    or (digits == 0) { digits = 1; };
+    ls_plat_store1:out,v:48;
+    ls_plat_store1:(out + 1),v:120;
+    ls_bit64 i = 0;
+    loop (; i < digits ; i = i + 1; ;) {
+        ls_bit64 sh = (digits - 1 - i) * 4;
+        ls_bit64 d = (v >> sh) & 15;
+        ls_bit64 ch = 48 + d;
+        or (d >= 10) { ch = 87 + d; };    // 'a' - 10 = 87
+        ls_plat_store1:(out + 2 + i),v:ch;
+    };
+    return digits + 2;
+}
+
+// 把符号表写成 map 文本到 buf（返回总长度；不足时截断）
+//   syms 里 kind: 1=global defined, 3=weak-undef
+open ls_bit64 ld_map_text:(SymSoA *)syms,tv:(ls_bit64)tv,dv:(ls_bit64)dv,eo:(ls_bit64)eo,out:(ls_bit64)out,cap:(ls_bit64)cap{
+    ls_bit64 n = 0;
+    // header
+    ls_bit64 k = 0;
+    ls_bit64 p = 0;
+    ls_bit64 hdr = "# lsld map\n";
+    loop (; p < 11 ; p = p + 1; ;) {
+        ls_bit64 hc = ls_plat_load1:(hdr + p);
+        ls_plat_store1:(out + n),v:hc;
+        n = n + 1;
+    };
+    // 段（text/data/entry）
+    //   text vmaddr
+    ls_bit64 s = 0;
+    loop (; s < 3 ; s = s + 1; ;) {
+        ls_bit64 lbl = 0;
+        ls_bit64 ln = 0;
+        or (s == 0) { lbl = "# text "; ln = 7; };
+        or (s == 1) { lbl = "# data "; ln = 7; };
+        or (s == 2) { lbl = "# entry "; ln = 8; };
+        ls_bit64 j = 0;
+        loop (; j < ln ; j = j + 1; ;) {
+            ls_bit64 lc = ls_plat_load1:(lbl + j);
+            ls_plat_store1:(out + n),v:lc;
+            n = n + 1;
+        };
+        ls_bit64 av = 0;
+        or (s == 0) { av = tv; };
+        or (s == 1) { av = dv; };
+        or (s == 2) { av = eo; };
+        ls_bit64 hl = ld_hex:av,out:(out + n);
+        n = n + hl;
+        ls_plat_store1:(out + n),v:10;
+        n = n + 1;
+    };
+    // 逐符号：<addr> <T/U> <name>
+    ls_bit64 i = 0;
+    loop (; i < syms.n_syms && n + 64 < cap ; ; ;) {
+        ls_bit64 sk = mo_load_at:syms.kind,i:i;
+        ls_bit64 snp = mo_load_at:syms.name_ptr,i:i;
+        ls_bit64 snl = mo_load_at:syms.name_len,i:i;
+        or (sk == 1 || sk == 3) {
+            ls_bit64 oaa = mo_load_at:syms.out_addr,i:i;
+            ls_bit64 ov = ld_hex:oaa,out:(out + n);
+            n = n + ov;
+            ls_plat_store1:(out + n),v:32;
+            n = n + 1;
+            ls_bit64 tc = 84;
+            or (sk == 3) { tc = 85; };
+            ls_plat_store1:(out + n),v:tc;
+            n = n + 1;
+            ls_plat_store1:(out + n),v:32;
+            n = n + 1;
+            ls_bit64 nj = 0;
+            loop (; nj < snl && n + 1 < cap ; nj = nj + 1 ; ;) {
+                ls_bit64 sc = ls_plat_load1:(snp + nj);
+                ls_plat_store1:(out + n),v:sc;
+                n = n + 1;
+            };
+            ls_plat_store1:(out + n),v:10;
+            n = n + 1;
+        };
+        i = i + 1;
+    };
+    return n;
+}
+
+open ls_bit64 ld_write_map:(ls_bit64)path,path_len:(ls_bit64)path_len,syms:(SymSoA *)syms,tv:(ls_bit64)tv,dv:(ls_bit64)dv,eo:(ls_bit64)eo{
+    ls_bit64 fd = mo_rd_open:path,f:0x601,m:420;
+    or (fd > 1000000) { return 0; };
+    ls_bit64 cap = 1024 * 1024;
+    ls_bit64 buf = mo_rd_grow_one:(cap + 64);
+    ls_bit64 n = ld_map_text:syms,tv:tv,dv:dv,eo:eo,out:buf,cap:cap;
+    mo_rd_write:fd,buf:buf,n:n;
+    mo_rd_close:fd;
+    return 1;
+}
+
 open ls_bit64 lsld_main:(ls_bit64)argc,argv:(ls_bit64)argv,envp:(ls_bit64)envp{
     mo_rd_arena_init:268435456;
 
@@ -524,6 +675,15 @@ open ls_bit64 lsld_main:(ls_bit64)argc,argv:(ls_bit64)argv,envp:(ls_bit64)envp{
         weak_add:weak,name_ptr:un,name_len:unl;
         ui = ui + 1;
     };
+    // 3.3 ctor 边界合成（2026-12-18）：C 的 __mod_init_func → __ls_ctor，
+    //    但 C 的 .o 没有 __ls_ctor_begin/end → 合成一对（有真定义就不动）
+    //    必须在 sym_check_undef 之前做（免得被判成 weak-undef）
+    ls_bit64 _cbp = "__ls_ctor_begin";
+    ls_bit64 _cbl = 15;
+    ls_bit64 _cep = "__ls_ctor_end";
+    ls_bit64 _cel = 13;
+    sym_synth_ctor_bounds:syms,bptr:_cbp,blen:_cbl,eptr:_cep,elen:_cel;
+
     or ((sym_check_undef:syms) == 0) {
         mo_rd_print_cstr:"lsld: undefined symbols\n";
         return 1;
@@ -567,9 +727,15 @@ open ls_bit64 lsld_main:(ls_bit64)argc,argv:(ls_bit64)argv,envp:(ls_bit64)envp{
         return 1;
     };
 
+    // 3.4 common 解析（2026-12-18）：有真定义的同名 common 降级成 undef
+    sym_common_resolve:syms;
+
+    // 3.5 GOT 预扫（2026-12-18）：给 GOT_LOAD/GOT 引用的符号分槽
+    ls_bit64 got_n = rel_got_scan:objs,syms:syms;
+
     // 4. 段布局
     LdLayout *l = ld_new:;
-    or ((ld_build:l,objs:objs,syms:syms) == 0) {
+    or ((ld_build:l,objs:objs,syms:syms,got_n:got_n) == 0) {
         mo_rd_print_cstr:"lsld: layout failed\n";
         return 1;
     };
@@ -596,7 +762,11 @@ open ls_bit64 lsld_main:(ls_bit64)argc,argv:(ls_bit64)argv,envp:(ls_bit64)envp{
                 ls_bit64 irdn = ls_read:ifd,buf:ibuf,n:(ifsz + 64);
                 mo_rd_close:ifd;
                 or (irdn >= 32) {
-                    img_add:itab,vm:(img_base + img_cur),sz:isize,buf:ibuf,srclen:ifsz;
+                    ls_bit64 iadd = img_add:itab,vm:(img_base + img_cur),sz:isize,buf:ibuf,srclen:ifsz;
+                    or (iadd == 0) {
+                        mo_rd_print_cstr:"lsld: too many .lslib images (max 16)\n";
+                        return 1;
+                    };
                     img_cur = img_cur + ((isize + MO_PAGE_SIZE - 1) & (0 - MO_PAGE_SIZE));
                     or (opt.verbose == 1) {
                         mo_rd_print_cstr:"lsld: image size=";
@@ -676,6 +846,14 @@ open ls_bit64 lsld_main:(ls_bit64)argc,argv:(ls_bit64)argv,envp:(ls_bit64)envp{
             mo_rd_print_cstr:"lsld: wrote ";
             mo_rd_print:opt.out_ptr,n:opt.out_len;
             mo_rd_print_cstr:"\n";
+        };
+        // G13：-map <file>
+        or (opt.map_ptr != 0) {
+            ls_bit64 mok = ld_write_map:opt.map_ptr,path_len:opt.map_len,syms:syms,tv:l.text_vmaddr,dv:l.data_vmaddr,eo:l.entry_off;
+            or (mok == 0) {
+                mo_rd_print_cstr:"lsld: cannot write map\n";
+                return 1;
+            };
         };
         return 0;
     };

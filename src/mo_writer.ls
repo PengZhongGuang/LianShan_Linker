@@ -122,7 +122,7 @@ open ls_bit64 wk_cmds_size:(ls_bit64)n_text_sects{
     ls_bit64 sz = 0;
     sz = sz + MO_SEGCMD64_SIZE;                        // __PAGEZERO
     sz = sz + MO_SEGCMD64_SIZE + n_text_sects * MO_SECT64_SIZE;   // __TEXT
-    sz = sz + MO_SEGCMD64_SIZE + 3 * MO_SECT64_SIZE;   // __DATA (data/bss/ctor)
+    sz = sz + MO_SEGCMD64_SIZE + 4 * MO_SECT64_SIZE;   // __DATA (data/bss/ctor/got)
     sz = sz + MO_SEGCMD64_SIZE;                        // __LSLIB 镜像段（G1b）
     sz = sz + MO_SEGCMD64_SIZE;                        // __LINKEDIT
     sz = sz + MO_SYMTAB_CMD_SIZE;                      // 24
@@ -465,7 +465,7 @@ open ls_bit64 mo_write_exec:(MoObjSoA *)objs,syms:(SymSoA *)syms,l:(LdLayout *)l
     WkSeg *gd = wk_seg_new:"__DATA";
     wk_seg_fill_vm:gd,vmaddr:l.data_vmaddr,vmsize:data_vmsize;
     wk_seg_fill_file:gd,fileoff:l.data_fileoff,filesize:data_filesize;
-    wk_seg_meta:gd,maxprot:7,initprot:3,nsects:3;
+    wk_seg_meta:gd,maxprot:7,initprot:3,nsects:4;
     wk_seg_cmd:o,g:gd;
     wk_sect_names:o,sectname:"__data",segname:"__DATA";
     ls_bit64 _sa4 = mo_load_at:l.sec_vmaddr,2;
@@ -484,6 +484,13 @@ open ls_bit64 mo_write_exec:(MoObjSoA *)objs,syms:(SymSoA *)syms,l:(LdLayout *)l
     ls_bit64 _ss6 = mo_load_at:l.sec_size,5;
     ls_bit64 _so6 = mo_load_at:l.sec_fileoff,5;
     wk_sect_addr:o,addr:_sa6,size:_ss6,offset:_so6;
+    wk_sect_tail:o,align:3,flags:S_REGULAR;
+    // __got（GOT 槽：.quad 符号绝对地址；GOT_LOAD/GOT 重定位用）
+    wk_sect_names:o,sectname:"__got",segname:"__DATA";
+    ls_bit64 _sa7 = mo_load_at:l.sec_vmaddr,6;
+    ls_bit64 _ss7 = mo_load_at:l.sec_size,6;
+    ls_bit64 _so7 = mo_load_at:l.sec_fileoff,6;
+    wk_sect_addr:o,addr:_sa7,size:_ss7,offset:_so7;
     wk_sect_tail:o,align:3,flags:S_REGULAR;
 
     // ===== 4.5 __LSLIB 镜像段（G1b：.lslib 的 __TEXT+__DATA 原样搬运）=====
@@ -606,6 +613,22 @@ open ls_bit64 mo_write_exec:(MoObjSoA *)objs,syms:(SymSoA *)syms,l:(LdLayout *)l
     wk_copy_sect:o,objs:objs,l:l,out_si64:5;     // __ls_ctor
     o.len = (mo_load_at:l.sec_fileoff,i:5) + mo_load_at:l.sec_size,i:5;
 
+    // GOT 槽（G1 用的 __got 节）：把槽值直接写进 o.ptr
+    //   槽的 fileoff 在 l.sec_fileoff[6]（紧随 __ls_ctor 之后）
+    ls_bit64 _gotfo = mo_load_at:l.sec_fileoff,i:6;
+    or (o.len <= _gotfo) {
+        ls_bit64 _gotpad = _gotfo - o.len;
+        ls_bit64 _gpi = 0;
+        loop (; _gpi < _gotpad ; _gpi = _gpi + 1; ;) {
+            wk_put1:o,v64:0;
+        };
+    };
+    wk_fill_got:o,syms:syms,l:l;
+    ls_bit64 _gotsz = mo_load_at:l.sec_size,i:6;
+    or (_gotsz > 0) {
+        o.len = (mo_load_at:l.sec_fileoff,i:6) + _gotsz;
+    };
+
     // 补齐到 __LSLIB 镜像起点
     ls_bit64 padimg_n = img_fileoff - o.len;
     ls_bit64 padimg_i = 0;
@@ -686,6 +709,30 @@ open ls_bit64 mo_write_exec:(MoObjSoA *)objs,syms:(SymSoA *)syms,l:(LdLayout *)l
         written = written + w;
     };
     return 1;
+}
+
+
+// ============================================================
+// GOT 槽填充（2026-12-18）
+//   遍历 syms，got_off != (0-1) 的符号 → 在 __got 节对应偏移写符号地址
+//   （GOT_LOAD/GOT 重定位的槽内容 = 符号的绝对地址）
+// ============================================================
+open ls_bit64 wk_fill_got:(WkOut *)o,syms:(SymSoA *)syms,l:(LdLayout *)l{
+    ls_bit64 got_fo = mo_load_at:l.sec_fileoff,i:6;
+    ls_bit64 got_sz = mo_load_at:l.sec_size,i:6;
+    or (got_sz == 0) { return 0; };
+    ls_bit64 ptr = o.ptr;
+    ls_bit64 i = 0;
+    loop (; i < syms.n_syms ; ; ;) {
+        ls_bit64 go = ls_plat_loadu64:(syms.got_off + i * 8);
+        or (go != (0 - 1)) {
+            ls_bit64 va = ls_plat_loadu64:(syms.out_addr + i * 8);
+            ls_bit64 at = got_fo + go;
+            ls_plat_storeu64:(ptr + at),v:va;
+        };
+        i = i + 1;
+    };
+    return 0;
 }
 
 open ls_bit64 wk_patch8:(WkOut *)o,at64:(ls_bit64)at64,v64:(ls_bit64)v64{

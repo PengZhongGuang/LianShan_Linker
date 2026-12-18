@@ -124,12 +124,12 @@ open LdLayout *ld_new:(){
     l.img_size = 0;
     l.img_src_ptr = 0;
     l.img_tab = 0;
-    // 6 个固定输出节：text / cstring / data / bss / proof / ctor
-    l.sec_kind    = mo_rd_grow_one:(6 * 8);
-    l.sec_fileoff = mo_rd_grow_one:(6 * 8);
-    l.sec_vmaddr  = mo_rd_grow_one:(6 * 8);
-    l.sec_size    = mo_rd_grow_one:(6 * 8);
-    l.sec_align   = mo_rd_grow_one:(6 * 8);
+    // 7 个固定输出节：text / cstring / data / bss / proof / ctor / got
+    l.sec_kind    = mo_rd_grow_one:(7 * 8);
+    l.sec_fileoff = mo_rd_grow_one:(7 * 8);
+    l.sec_vmaddr  = mo_rd_grow_one:(7 * 8);
+    l.sec_size    = mo_rd_grow_one:(7 * 8);
+    l.sec_align   = mo_rd_grow_one:(7 * 8);
     // 输入映射：512 obj × 8 节上限
     l.in_to_sec   = mo_rd_grow_one:(4096 * 8);
     l.in_sec_off  = mo_rd_grow_one:(4096 * 8);
@@ -140,7 +140,8 @@ open LdLayout *ld_new:(){
     ld_store_at:l.sec_kind,i:3,v:SEC_BSS;
     ld_store_at:l.sec_kind,i:4,v:SEC_PROOF;
     ld_store_at:l.sec_kind,i:5,v:SEC_CTOR;
-    l.n_secs = 6;
+    ld_store_at:l.sec_kind,i:6,v:SEC_GOT;
+    l.n_secs = 7;
     return l;
 }
 
@@ -148,7 +149,7 @@ open LdLayout *ld_new:(){
 // 主流程：给每节算 size / fileoff / vmaddr
 //   返回 1 成功
 // ------------------------------------------------------------
-open ls_bit64 ld_build:(LdLayout *)l,objs:(MoObjSoA *)objs,syms:(SymSoA *)syms{
+open ls_bit64 ld_build:(LdLayout *)l,objs:(MoObjSoA *)objs,syms:(SymSoA *)syms,got_n:(ls_bit64)got_n{
     // 1. 累加每节 size（先算 size 再排偏移）
     ld_store_at:l.sec_size,i:0,v:0;
     ld_store_at:l.sec_size,i:1,v:0;
@@ -156,12 +157,14 @@ open ls_bit64 ld_build:(LdLayout *)l,objs:(MoObjSoA *)objs,syms:(SymSoA *)syms{
     ld_store_at:l.sec_size,i:3,v:0;
     ld_store_at:l.sec_size,i:4,v:0;
     ld_store_at:l.sec_size,i:5,v:0;
+    ld_store_at:l.sec_size,i:6,v:(got_n * 8);   // __got 槽数×8
     ld_store_at:l.sec_align,i:0,v:16;   // __text 16 对齐
     ld_store_at:l.sec_align,i:1,v:1;    // __cstring
     ld_store_at:l.sec_align,i:2,v:8;    // __data
     ld_store_at:l.sec_align,i:3,v:8;    // __bss
     ld_store_at:l.sec_align,i:4,v:1;    // __proof
     ld_store_at:l.sec_align,i:5,v:8;    // __ls_ctor（.quad 指针数组）
+    ld_store_at:l.sec_align,i:6,v:8;    // __got
 
     ls_bit64 oi = 0;
     loop (; oi < objs.n_objs ; ; ;) {
@@ -190,6 +193,11 @@ open ls_bit64 ld_build:(LdLayout *)l,objs:(MoObjSoA *)objs,syms:(SymSoA *)syms{
         };
         oi = oi + 1;
     };
+
+    // 1.5 common 符号（2026-12-18）：给 kind=4 的分配 __bss 槽（8 对齐）
+    ls_bit64 _bss_old = ld_load_at:l.sec_size,i:3;
+    ls_bit64 _bss_new = sym_common_alloc:syms,bss_sz:_bss_old;
+    ld_store_at:l.sec_size,i:3,v:_bss_new;
 
     // 2. 排 __TEXT（含 text + cstring + proof）
     // __TEXT 的 fileoff 从 0 开始（Mach-O header 在 __TEXT 内）
@@ -235,6 +243,11 @@ open ls_bit64 ld_build:(LdLayout *)l,objs:(MoObjSoA *)objs,syms:(SymSoA *)syms{
     ls_bit64 _sz5 = ld_load_at:l.sec_size,i:5;
     ls_store:l,si:5,fileoff:ctor_off,size:_sz5;
     dcur = ctor_off + ld_load_at:l.sec_size,i:5;
+    // __got：紧跟在 __ls_ctor 后（8 对齐）
+    ls_bit64 got_off = ld_align_up:dcur,a:8;
+    ls_bit64 _sz6 = ld_load_at:l.sec_size,i:6;
+    ls_store:l,si:6,fileoff:got_off,size:_sz6;
+    dcur = got_off + ld_load_at:l.sec_size,i:6;
     l.data_size = dcur - data_base;
     l.data_fileoff = data_base;
     l.data_vmaddr = MO_TEXT_VMADDR + data_base;
@@ -248,18 +261,21 @@ open ls_bit64 ld_build:(LdLayout *)l,objs:(MoObjSoA *)objs,syms:(SymSoA *)syms{
     ls_bit64 fo3 = ld_load_at:l.sec_fileoff,i:3;
     ls_bit64 fo4 = ld_load_at:l.sec_fileoff,i:4;
     ls_bit64 fo5 = ld_load_at:l.sec_fileoff,i:5;
+    ls_bit64 fo6 = ld_load_at:l.sec_fileoff,i:6;
     ls_bit64 vm0 = tvm + fo0;
     ls_bit64 vm1 = tvm + fo1;
     ls_bit64 vm2 = l.data_vmaddr + (fo2 - data_base);
     ls_bit64 vm3 = l.data_vmaddr + (fo3 - data_base);
     ls_bit64 vm4 = tvm + fo4;
     ls_bit64 vm5 = l.data_vmaddr + (fo5 - data_base);
+    ls_bit64 vm6 = l.data_vmaddr + (fo6 - data_base);
     ld_store_at:l.sec_vmaddr,i:0,v:vm0;
     ld_store_at:l.sec_vmaddr,i:1,v:vm1;
     ld_store_at:l.sec_vmaddr,i:2,v:vm2;
     ld_store_at:l.sec_vmaddr,i:3,v:vm3;
     ld_store_at:l.sec_vmaddr,i:4,v:vm4;
     ld_store_at:l.sec_vmaddr,i:5,v:vm5;
+    ld_store_at:l.sec_vmaddr,i:6,v:vm6;
 
     return 1;
 }
@@ -292,6 +308,26 @@ open ls_bit64 sym_assign_addrs:(SymSoA *)syms,objs:(MoObjSoA *)objs,l:(LdLayout 
         or (kd == 1) {
             ls_bit64 obj = ls_plat_loadu64:(syms.obj_idx + i * 8);
             ls_bit64 s_n = ls_plat_loadu64:(syms.sect + i * 8);   // 1-based 节号
+
+            // common 符号（2026-12-18）：obj_idx = 0x3000000000000000 哨兵
+            //   value = __bss 内偏移 → out_addr = sec_vmaddr[3] + value
+            or (obj == 0x3000000000000000) {
+                ls_bit64 bva = ls_plat_loadu64:(l.sec_vmaddr + 3 * 8);
+                ls_bit64 bwv = ls_plat_loadu64:(syms.value + i * 8);
+                ls_plat_storeu64:(syms.out_addr + i * 8),v:(bva + bwv);
+            };
+
+            // ctor 边界合成符号（2026-12-18）：obj_idx = 0x3000000000000001
+            //   value = 0      → __ls_ctor_begin（sec_vmaddr[5] + 0）
+            //   value = (0-1)  → __ls_ctor_end  （sec_vmaddr[5] + sec_size[5]）
+            or (obj == 0x3000000000000001) {
+                ls_bit64 cva = ls_plat_loadu64:(l.sec_vmaddr + 5 * 8);
+                ls_bit64 cvz = ls_plat_loadu64:(syms.value + i * 8);
+                ls_bit64 csz = ls_plat_loadu64:(l.sec_size + 5 * 8);
+                ls_bit64 cof = cvz;
+                or (cvz == (0 - 1)) { cof = csz; };
+                ls_plat_storeu64:(syms.out_addr + i * 8),v:(cva + cof);
+            };
 
             // G1b/G1c（2026-12-18）：来自 .lslib 的符号：obj_idx = (0-1) - img_idx（高段哨兵）
             //   地址 = 该镜像 vmaddr + 库内 value

@@ -14,6 +14,7 @@
 #   用法：bash LINK_MAIN.sh
 #   cd /Users/zihua/Desktop/LianShan_Linker && bash LINK_MAIN.sh
 #   cd /Users/zihua/Desktop/LianShan_Linker && bash LINK_MAIN.sh --no-git
+#
 # ============================================================
 set -u
 

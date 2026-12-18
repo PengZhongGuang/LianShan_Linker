@@ -151,6 +151,26 @@ open ls_bit64 mo_dylib_patch_node:(ls_bit64)buf,fo:(ls_bit64)fo,v:(ls_bit64)v,im
     return (v >> 51) & 0xFFF;
 }
 
+
+// 走一条链（从 page 内偏移 coff 开始），逐节点 patch；返回 1
+open ls_bit64 mo_dylib_walk_chain:(ls_bit64)buf,fsz:(ls_bit64)fsz,img_vmaddr:(ls_bit64)img_vmaddr,ibase:(ls_bit64)ibase,sbase:(ls_bit64)sbase,impcnt:(ls_bit64)impcnt,syms:(SymSoA *)syms,seg_off:(ls_bit64)seg_off,page_off:(ls_bit64)page_off,coff:(ls_bit64)coff{
+    ls_bit64 cur = coff;
+    ls_bit64 more = 1;
+    loop (; more == 1 ; ; ;) {
+        ls_bit64 fo = seg_off + page_off + cur;
+        or (fo + 8 > fsz) {
+            more = 0;
+        };
+        or (fo + 8 <= fsz) {
+            ls_bit64 v = mo_u64:buf,off:fo;
+            ls_bit64 nxt = mo_dylib_patch_node:buf,fo:fo,v:v,img_vmaddr:img_vmaddr,ibase:ibase,sbase:sbase,impcnt:impcnt,syms:syms;
+            or (nxt == 0) { more = 0; };
+            or (nxt != 0) { cur = cur + nxt * 4; };
+        };
+    };
+    return 1;
+}
+
 open ls_bit64 mo_dylib_patch_image:(ls_bit64)buf,fsz:(ls_bit64)fsz,img_vmaddr:(ls_bit64)img_vmaddr,syms:(SymSoA *)syms{
     // 1. 找 LC_DYLD_CHAINED_FIXUPS (0x80000034)
     ls_bit64 ncmds = mo_u32:buf,off:16;
@@ -193,20 +213,22 @@ open ls_bit64 mo_dylib_patch_image:(ls_bit64)buf,fsz:(ls_bit64)fsz,img_vmaddr:(l
             ls_bit64 p = 0;
             loop (; p < page_cnt ; ; ;) {
                 ls_bit64 w = mo_u16:buf,off:(q + 22 + p * 2);
+                // 0xFFFF = 该页无链；0x8000 置位 = 多链（偏移指向 uint16 数组，0xFFFF 结尾）
+                or (w == 0xFFFF) {
+                    ls_bit64 unused_none = 0;
+                };
                 or (w != 0xFFFF && (w & 0x8000) == 0) {
-                    ls_bit64 coff = w;
-                    ls_bit64 more = 1;
-                    loop (; more == 1 ; ; ;) {
-                        ls_bit64 fo = seg_off + p * page_size + coff;
-                        or (fo + 8 > fsz) {
-                            more = 0;
-                        };
-                        or (fo + 8 <= fsz) {
-                            ls_bit64 v = mo_u64:buf,off:fo;
-                            ls_bit64 nxt = mo_dylib_patch_node:buf,fo:fo,v:v,img_vmaddr:img_vmaddr,ibase:ibase,sbase:sbase,impcnt:f_impcnt,syms:syms;
-                            or (nxt == 0) { more = 0; };
-                            or (nxt != 0) { coff = coff + nxt * 4; };
-                        };
+                    ls_bit64 unused_one = mo_dylib_walk_chain:buf,fsz:fsz,img_vmaddr:img_vmaddr,ibase:ibase,sbase:sbase,impcnt:f_impcnt,syms:syms,seg_off:seg_off,page_off:(p * page_size),coff:w;
+                };
+                or (w != 0xFFFF && (w & 0x8000) != 0) {
+                    // G17：多链 —— w & 0x7FFF 是 q 内偏移，指向一串 uint16 链头偏移
+                    ls_bit64 al = q + (w & 0x7FFF);
+                    ls_bit64 ai = 0;
+                    ls_bit64 av = mo_u16:buf,off:(al + 0);
+                    loop (; av != 0xFFFF ; ; ;) {
+                        ls_bit64 unused_multi = mo_dylib_walk_chain:buf,fsz:fsz,img_vmaddr:img_vmaddr,ibase:ibase,sbase:sbase,impcnt:f_impcnt,syms:syms,seg_off:seg_off,page_off:(p * page_size),coff:av;
+                        ai = ai + 1;
+                        av = mo_u16:buf,off:(al + ai * 2);
                     };
                 };
                 p = p + 1;

@@ -1,12 +1,15 @@
 # LINK_MAIN_TestReport
 
 - 工程：/Users/zihua/Desktop/LianShan_Linker
-- 时间：2026-12-18 09:56:57
+- 时间：2026-12-18 10:32:52
 - 结论：**第一步（C 版编译） 失败**
 
 ## 详情
 ```
-解析错误: /tmp/link_main_H7zPkO/c/mo_writer.ls:619:32: 实参中不允许调用函数：被调函数的实参不能是函数调用
-            mo_rd_dylib_image_copy:path_ptr:img_src,path_len:img_srclen,out_ptr:o.ptr,at_off:o.len,le_off:img_size;
-                                   ^
+/tmp/link_main_rrsvBy/c/ld_main.ls:681:37: 错误：第 2 个参数不能传字符串：sym_synth_ctor_bounds 需要 ls_bit64
+        sym_synth_ctor_bounds:syms,bptr:"__ls_ctor_begin",blen:15,eptr:"__ls_ctor_end",elen:13;
+                                        ^
+/tmp/link_main_rrsvBy/c/ld_main.ls:681:68: 错误：第 4 个参数不能传字符串：sym_synth_ctor_bounds 需要 ls_bit64
+        sym_synth_ctor_bounds:syms,bptr:"__ls_ctor_begin",blen:15,eptr:"__ls_ctor_end",elen:13;
+                                                                       ^
 ```

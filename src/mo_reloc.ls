@@ -286,6 +286,23 @@ open ls_bit64 reloc_apply_sect:(MoObjSoA *)objs,syms:(SymSoA *)syms,l:(LdLayout 
             handled = 1;
         };
         // 计算写入值（handled==1 时 SUBTRACTOR 已处理完，跳过）
+        // GOT_LOAD(3) / GOT(4)：走 GOT 槽（预扫已为符号分配 got_off）
+        or (handled == 0 && r_ext == 1 &&
+            (r_type == X86_64_RELOC_GOT_LOAD || r_type == X86_64_RELOC_GOT)) {
+            ls_bit64 gg = rel_lookup:objs,syms:syms,oi:oi,sym_idx:r_sym;
+            ls_bit64 goff = (0 - 1);
+            or (gg != (0 - 1)) { goff = ls_plat_loadu64:(syms.got_off + gg * 8); };
+            or (goff != (0 - 1)) {
+                ls_bit64 gva = ls_plat_loadu64:(l.sec_vmaddr + 6 * 8) + goff;
+                ls_bit64 gval = gva + addend - loc_va - 4;
+                ls_bit64 glen = 1;
+                or (r_len == 1) { glen = 2; };
+                or (r_len == 2) { glen = 4; };
+                or (r_len == 3) { glen = 8; };
+                or ((rel_put:rl,off:loc_off,val:gval,len:glen) == 0) { return 0; };
+                handled = 1;
+            };
+        };
         or (handled == 0) {
             or (r_type != X86_64_RELOC_UNSIGNED && r_type != X86_64_RELOC_SIGNED &&
                 r_type != X86_64_RELOC_BRANCH && r_type != X86_64_RELOC_SIGNED_1 &&
@@ -339,4 +356,48 @@ open ls_bit64 rel_plan_all:(MoObjSoA *)objs,syms:(SymSoA *)syms,l:(LdLayout *)l,
         oi = oi + 1;
     };
     return 1;
+}
+
+// ============================================================
+// GOT 支持（2026-12-18）
+//   x86_64 的 GOT_LOAD(3)/GOT(4)：`movq sym@GOTPCREL(%rip), %rax`
+//   → 需要一个 .quad 槽（存 sym 的绝对地址），重定位填槽地址 - P
+//   槽分配：每个被 GOT 引用的符号一个槽，同符号复用（按 syms.got_off 记）
+// ============================================================
+
+// 预扫所有 .o 的 relocation，为 GOT_LOAD / GOT 的符号分配槽
+//   返回槽总数（0 = 没有任何 GOT 引用）
+open ls_bit64 rel_got_scan:(MoObjSoA *)objs,syms:(SymSoA *)syms{
+    ls_bit64 nslots = 0;
+    ls_bit64 oi = 0;
+    loop (; oi < objs.n_objs ; ; ;) {
+        ls_bit64 n_sects = mo_load_at:objs.n_sects,i:oi;
+        ls_bit64 inbuf = mo_load_at:objs.bytes,i:oi;
+        ls_bit64 si = 0;
+        loop (; si < n_sects ; ; ;) {
+            ls_bit64 reloff = mo_sect_field:objs,obj_idx:oi,si:si,field:4;
+            ls_bit64 nreloc = mo_sect_field:objs,obj_idx:oi,si:si,field:5;
+            ls_bit64 ri = 0;
+            loop (; ri < nreloc ; ; ;) {
+                ls_bit64 ro = reloff + ri * 8;
+                ls_bit64 rt = reloc_rtype:inbuf,off:ro;
+                ls_bit64 re = reloc_rextern:inbuf,off:ro;
+                or ((rt == X86_64_RELOC_GOT_LOAD || rt == X86_64_RELOC_GOT) && re == 1) {
+                    ls_bit64 rs = reloc_rsymnum:inbuf,off:ro;
+                    ls_bit64 gi = rel_lookup:objs,syms:syms,oi:oi,sym_idx:rs;
+                    or (gi != (0 - 1)) {
+                        ls_bit64 cur = ls_plat_loadu64:(syms.got_off + gi * 8);
+                        or (cur == (0 - 1)) {
+                            ls_plat_storeu64:(syms.got_off + gi * 8),v:(nslots * 8);
+                            nslots = nslots + 1;
+                        };
+                    };
+                };
+                ri = ri + 1;
+            };
+            si = si + 1;
+        };
+        oi = oi + 1;
+    };
+    return nslots;
 }

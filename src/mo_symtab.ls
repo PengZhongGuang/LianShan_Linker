@@ -23,6 +23,7 @@ open bitGroup SymSoA {
     ls_bit64 out_addr;      // 链接后虚拟地址
     ls_bit64 out_sec;       // 输出节号（1-based，0=未定义）
     ls_bit64 out_ext;       // 1=外部符号(N_EXT) 0=本地符号
+    ls_bit64 got_off;       // GOT 槽在 __got 节内的偏移（0-1 = 未分配）
     ls_bit64 n_syms;
     ls_bit64 cap_syms;
 }
@@ -76,6 +77,7 @@ open ls_bit64 ss_ensure_cap:(SymSoA *)syms{
     syms.out_addr  = mo_rd_grow:syms.out_addr,oldbytes:ob,newbytes:nb;
     syms.out_sec   = mo_rd_grow:syms.out_sec,oldbytes:ob,newbytes:nb;
     syms.out_ext   = mo_rd_grow:syms.out_ext,oldbytes:ob,newbytes:nb;
+    syms.got_off   = mo_rd_grow:syms.got_off,oldbytes:ob,newbytes:nb;
     syms.cap_syms = ncap;
     return 0;
 }
@@ -93,6 +95,7 @@ open SymSoA *sym_new:(){
     s.out_addr = 0;
     s.out_sec = 0;
     s.out_ext = 0;
+    s.got_off = 0;
     ss_ensure_cap:s;
     return s;
 }
@@ -108,6 +111,7 @@ open ls_bit64 sym_insert:(SymSoA *)syms,name_ptr:(ls_bit64)name_ptr,name_len:(ls
     ss_store_at:syms.sect,i:idx,v:0;
     ss_store_at:syms.value,i:idx,v:0;
     ss_store_at:syms.out_addr,i:idx,v:0;
+    ss_store_at:syms.got_off,i:idx,v:(0 - 1);
     syms.n_syms = idx + 1;
     return idx;
 }
@@ -158,7 +162,7 @@ open ls_bit64 sym_find_for_reloc:(SymSoA *)syms,name_ptr:(ls_bit64)name_ptr,name
     loop (; i < syms.n_syms ; ; ;) {
         ls_bit64 ex = ls_plat_loadu64:(syms.out_ext + i * 8);
         ls_bit64 kd = ls_plat_loadu64:(syms.kind + i * 8);
-        or (kd == 1) {
+        or (kd == 1 || kd == 4) {
             ls_bit64 objm = ls_plat_loadu64:(syms.obj_idx + i * 8);
             // 外部符号：任意 obj 匹配；本地符号：必须 obj_idx 相同
             or (is_ext == 1 || objm == oi) {
@@ -223,7 +227,11 @@ open ls_bit64 sym_merge_all:(MoObjSoA *)objs,syms:(SymSoA *)syms{
                         };
                     };
                 };
-                or (nt == 0x00 && (ntype & 1) != 0) { kind = 0; };  // N_UNDF|N_EXT
+                or (nt == 0x00 && (ntype & 1) != 0) {
+                    // 2026-12-18：common（C 的 tentative definition，如 `int x;`）
+                    //   N_UNDF|N_EXT 且 n_value > 0 → n_value 是字节大小
+                    or (nval > 0) { kind = 4; } or (1) { kind = 0; };
+                };
                 or (skip == 0) {
                     sym_insert:syms,name_ptr:name_ptr,name_len:name_len,kind:kind,obj_idx:oi;
                     ls_bit64 idx2 = syms.n_syms - 1;
@@ -326,4 +334,108 @@ open ls_bit64 sym_check_undef:(SymSoA *)syms{
         mo_rd_print_cstr:"\n";
     };
     return 1;
+}
+
+// ------------------------------------------------------------
+// common 符号分配（2026-12-18）
+//   clang 对 C 的 tentative definition（`int x;`）产出 N_UNDF|N_EXT + n_value=大小
+//   → sym_merge_all 记成 kind=4（value = 字节数）
+//   这里给每个 common 符号分配 __bss 里的槽（8 对齐），并升级为 kind=1：
+//     obj_idx = 0x3000000000000000（哨兵，sym_assign_addrs 识别）
+//     value   = __bss 内偏移
+//     out_sec = 4（输出节号 1-based；__text=1 __cstring=2 __data=3 __bss=4）
+//   返回：新增的 __bss 字节数（0 表示没有 common）
+// ------------------------------------------------------------
+open ls_bit64 sym_common_resolve:(SymSoA *)syms{
+    ls_bit64 i = 0;
+    loop (; i < syms.n_syms ; ; ;) {
+        ls_bit64 kd = ls_plat_loadu64:(syms.kind + i * 8);
+        or (kd == 4) {
+            ls_bit64 cnp = ls_plat_loadu64:(syms.name_ptr + i * 8);
+            ls_bit64 cnl = ls_plat_loadu64:(syms.name_len + i * 8);
+            ls_bit64 has_def = sym_find_global_def:syms,name_ptr:cnp,name_len:cnl;
+            or (has_def != (0 - 1)) {
+                ls_plat_storeu64:(syms.kind + i * 8),v:0;
+            };
+        };
+        i = i + 1;
+    };
+    return 1;
+}
+
+open ls_bit64 sym_common_alloc:(SymSoA *)syms,bss_sz:(ls_bit64)bss_sz{
+    ls_bit64 bss_sz64 = bss_sz;
+    ls_bit64 i = 0;
+    loop (; i < syms.n_syms ; ; ;) {
+        ls_bit64 kd = ls_plat_loadu64:(syms.kind + i * 8);
+        or (kd == 4) {
+            ls_bit64 sz = ls_plat_loadu64:(syms.value + i * 8);
+            ls_bit64 off = (bss_sz64 + 7) & (0 - 8);
+            ls_plat_storeu64:(syms.kind + i * 8),v:1;
+            ls_plat_storeu64:(syms.value + i * 8),v:off;
+            ls_plat_storeu64:(syms.obj_idx + i * 8),v:0x3000000000000000;
+            ls_plat_storeu64:(syms.out_sec + i * 8),v:4;
+            bss_sz64 = off + sz;
+        };
+        i = i + 1;
+    };
+    return bss_sz64;
+}
+
+// ------------------------------------------------------------
+// C 的 __mod_init_func 边界合成（2026-12-18）
+//   C 的 __attribute__((constructor)) → __mod_init_func 节（.quad 指针数组）
+//   → mo_reader 归到 SEC_CTOR → 输出 __ls_ctor 节。
+//   但 C 的 .o 没有连山的 __ls_ctor_begin / __ls_ctor_end 边界符号 →
+//   start_lslink.s 的 _start 拿不到边界 → ctor 不跑。
+//   这里：输入里没有 __ls_ctor_begin 定义时合成一对（kind=1）：
+//     obj_idx = 0x3000000000000001（哨兵；sym_assign_addrs 识别）
+//     value   = 0      → __ls_ctor_begin（out_addr = sec_vmaddr[5]）
+//     value   = 0-1    → __ls_ctor_end  （out_addr = sec_vmaddr[5] + sec_size[5]）
+// ------------------------------------------------------------
+open ls_bit64 sym_synth_ctor_bounds:(SymSoA *)syms,bptr:(ls_bit64)bptr,blen:(ls_bit64)blen,eptr:(ls_bit64)eptr,elen:(ls_bit64)elen{
+    // 把「已有的 __ls_ctor_begin/end」改成哨兵指向（out_addr 由 sym_assign_addrs
+    // 的哨兵分支统一算成 __ls_ctor 节的起止）——否则混合 .o（C __mod_init_func
+    // + 连山 __ls_ctor）时边界只覆盖某个 .o 的小段，遍历不到全部。
+    ls_bit64 i = 0;
+    ls_bit64 n_hit = 0;
+    loop (; i < syms.n_syms ; ; ;) {
+        ls_bit64 np = ls_plat_loadu64:(syms.name_ptr + i * 8);
+        ls_bit64 nl = ls_plat_loadu64:(syms.name_len + i * 8);
+        or (mo_str_eq:np,al:nl,bp:bptr,bl:blen) {
+            ls_bit64 kda = ls_plat_loadu64:(syms.kind + i * 8);
+            or (kda == 1 || kda == 0) {
+                ls_plat_storeu64:(syms.kind + i * 8),v:1;
+                ls_plat_storeu64:(syms.obj_idx + i * 8),v:0x3000000000000001;
+                ls_plat_storeu64:(syms.value + i * 8),v:0;
+                ls_plat_storeu64:(syms.out_sec + i * 8),v:6;
+                n_hit = n_hit + 1;
+            };
+        };
+        or (mo_str_eq:np,al:nl,bp:eptr,bl:elen) {
+            ls_bit64 kdb = ls_plat_loadu64:(syms.kind + i * 8);
+            or (kdb == 1 || kdb == 0) {
+                ls_plat_storeu64:(syms.kind + i * 8),v:1;
+                ls_plat_storeu64:(syms.obj_idx + i * 8),v:0x3000000000000001;
+                ls_plat_storeu64:(syms.value + i * 8),v:(0 - 1);
+                ls_plat_storeu64:(syms.out_sec + i * 8),v:6;
+                n_hit = n_hit + 1;
+            };
+        };
+        i = i + 1;
+    };
+    or (n_hit == 0) {
+        // 输入里没有这两个符号（纯 C 的 .o）→ 合成一对
+        ls_bit64 i1 = sym_insert:syms,name_ptr:bptr,name_len:blen,kind:1,obj_idx:0x3000000000000001;
+        ls_plat_storeu64:(syms.value + i1 * 8),v:0;
+        ls_plat_storeu64:(syms.sect + i1 * 8),v:0;
+        ls_plat_storeu64:(syms.out_sec + i1 * 8),v:6;
+        ls_plat_storeu64:(syms.out_ext + i1 * 8),v:1;
+        ls_bit64 i2 = sym_insert:syms,name_ptr:eptr,name_len:elen,kind:1,obj_idx:0x3000000000000001;
+        ls_plat_storeu64:(syms.value + i2 * 8),v:(0 - 1);
+        ls_plat_storeu64:(syms.sect + i2 * 8),v:0;
+        ls_plat_storeu64:(syms.out_sec + i2 * 8),v:6;
+        ls_plat_storeu64:(syms.out_ext + i2 * 8),v:1;
+    };
+    return n_hit;
 }
