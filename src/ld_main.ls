@@ -525,6 +525,21 @@ open ls_bit64 lsld_main:(ls_bit64)argc,argv:(ls_bit64)argv,envp:(ls_bit64)envp{
         mo_rd_print_cstr:"lsld: undefined symbols\n";
         return 1;
     };
+    // G8（2026-12-18）：-v 时把 weak-undef 符号名逐个打出来
+    or (opt.verbose == 1) {
+        ls_bit64 wvi = 0;
+        loop (; wvi < syms.n_syms ; ; ;) {
+            ls_bit64 wvk = mo_load_at:syms.kind,i:wvi;
+            or (wvk == 3) {
+                ls_bit64 wnp = mo_load_at:syms.name_ptr,i:wvi;
+                ls_bit64 wnl = mo_load_at:syms.name_len,i:wvi;
+                mo_rd_print_cstr:"lsld:   weak-undef ";
+                mo_rd_print:wnp,n:wnl;
+                mo_rd_print_cstr:"\n";
+            };
+            wvi = wvi + 1;
+        };
+    };
 
     // 4. 找入口（-e 指定，默认 _start）
     ls_bit64 _sname = "_start";

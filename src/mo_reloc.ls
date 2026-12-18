@@ -255,7 +255,10 @@ open ls_bit64 reloc_apply_sect:(MoObjSoA *)objs,syms:(SymSoA *)syms,l:(LdLayout 
         //   UNSIGNED 在后」→ 值 = S(UNSIGNED) - S(SUBTRACTOR) + addend。
         or (r_type == X86_64_RELOC_SUBTRACTOR) {
             or (ri + 1 >= nreloc) {
-                mo_rd_print_cstr:"lsld: SUBTRACTOR without pair\n";
+                mo_rd_print_cstr:"lsld: SUBTRACTOR without pair (oi=";
+                mo_rd_print_int:oi; mo_rd_print_cstr:" si="; mo_rd_print_int:si;
+                mo_rd_print_cstr:" off="; mo_rd_print_int:r_addr;
+                mo_rd_print_cstr:")\n";
                 return 0;
             };
             ls_bit64 r2_off  = reloff + (ri + 1) * 8;
@@ -264,7 +267,12 @@ open ls_bit64 reloc_apply_sect:(MoObjSoA *)objs,syms:(SymSoA *)syms,l:(LdLayout 
             ls_bit64 r2_sym  = reloc_rsymnum:inbuf,off:r2_off;
             ls_bit64 r2_ext  = reloc_rextern:inbuf,off:r2_off;
             or (r2_type != X86_64_RELOC_UNSIGNED || r2_addr != r_addr) {
-                mo_rd_print_cstr:"lsld: SUBTRACTOR pair must be UNSIGNED same addr\n";
+                mo_rd_print_cstr:"lsld: SUBTRACTOR pair must be UNSIGNED same addr (oi=";
+                mo_rd_print_int:oi; mo_rd_print_cstr:" si="; mo_rd_print_int:si;
+                mo_rd_print_cstr:" off="; mo_rd_print_int:r_addr;
+                mo_rd_print_cstr:" t2="; mo_rd_print_int:r2_type;
+                mo_rd_print_cstr:" a2="; mo_rd_print_int:r2_addr;
+                mo_rd_print_cstr:")\n";
                 return 0;
             };
             ls_bit64 s2 = rel_sym_addr:objs,syms:syms,l:l,oi:oi,r_sym:r2_sym,r_ext:r2_ext;
@@ -290,6 +298,8 @@ open ls_bit64 reloc_apply_sect:(MoObjSoA *)objs,syms:(SymSoA *)syms,l:(LdLayout 
                 mo_rd_print_int:r_ext;
                 mo_rd_print_cstr:" sym=";
                 mo_rd_print_int:r_sym;
+                mo_rd_print_cstr:" off=";
+                mo_rd_print_int:r_addr;
                 mo_rd_print_cstr:" oi=";
                 mo_rd_print_int:oi;
                 mo_rd_print_cstr:" si=";
