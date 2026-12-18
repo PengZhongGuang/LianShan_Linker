@@ -598,6 +598,20 @@ open ls_bit64 lsld_main:(ls_bit64)argc,argv:(ls_bit64)argv,envp:(ls_bit64)envp{
         };
         img_i = img_i + 1;
     };
+    // 多个 .lslib：当前只支持一个镜像（后面的符号地址会是 0）→ 明确报错
+    ls_bit64 img_n = 0;
+    ls_bit64 img_j = 0;
+    loop (; img_j < opt.n_libs ; ; ;) {
+        ls_bit64 jk = ls_plat_loadu64:(opt.lib_kinds + img_j * 8);
+        or (jk == 1) { img_n = img_n + 1; };
+        img_j = img_j + 1;
+    };
+    or (img_n > 1) {
+        mo_rd_print_cstr:"lsld: only one .lslib is supported (got ";
+        mo_rd_print_int:img_n;
+        mo_rd_print_cstr:") — link the rest as .a instead\n";
+        return 1;
+    };
 
     // 5. 算符号地址
     sym_assign_addrs:syms,objs:objs,l:l;
