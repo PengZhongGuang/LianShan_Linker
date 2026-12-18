@@ -43,10 +43,40 @@ open bitGroup LdLayout {
 
     // G1b（2026-12-18）：.lslib 整块镜像（__TEXT+__DATA 原样搬到输出）
     // ⚠ 字段总数上限 ~23：24 个起编译器报「第 2 参数类型不匹配 需要 ls_bit64 传入 LdLayout*」
-    ls_bit64 img_vmaddr;     // 镜像在输出里的 vmaddr 基址
-    ls_bit64 img_size;       // 镜像大小（字节）
-    ls_bit64 img_src_ptr;    // 源 .lslib 路径
-    ls_bit64 img_src_len;
+    ls_bit64 img_vmaddr;     // 镜像 blob 在输出里的 vmaddr 基址（第一张镜像）
+    ls_bit64 img_size;       // 镜像 blob 总大小（字节，页对齐拼好）
+    ls_bit64 img_src_ptr;    // G1c：拼好的镜像 blob 内存指针（不再是路径）
+    ls_bit64 img_tab;        // G1c：ImgSoA*（多镜像表）
+}
+
+// G1c（2026-12-18）：多 .lslib 镜像表（SoA）
+open bitGroup ImgSoA {
+    ls_bit64 n;
+    ls_bit64 vmaddr;      // 每镜像 vmaddr[n]
+    ls_bit64 size;        // 每镜像原始大小（n）
+    ls_bit64 buf;         // 每镜像源文件字节缓冲（n）
+    ls_bit64 srclen;      // 每镜像源文件长度（n）
+}
+
+open ImgSoA *img_new:(){
+    ImgSoA *t = mo_rd_grow_one:64;
+    t.n = 0;
+    t.vmaddr = mo_rd_alloc_p:(16 * 8);
+    t.size = mo_rd_alloc_p:(16 * 8);
+    t.buf = mo_rd_alloc_p:(16 * 8);
+    t.srclen = mo_rd_alloc_p:(16 * 8);
+    return t;
+}
+
+open ls_bit64 img_add:(ImgSoA *)t,vm:(ls_bit64)vm,sz:(ls_bit64)sz,buf:(ls_bit64)buf,srclen:(ls_bit64)srclen{
+    or (t.n >= 16) { return 0; };
+    ls_bit64 i = t.n;
+    ls_plat_storeu64:(t.vmaddr + i * 8),v:vm;
+    ls_plat_storeu64:(t.size + i * 8),v:sz;
+    ls_plat_storeu64:(t.buf + i * 8),v:buf;
+    ls_plat_storeu64:(t.srclen + i * 8),v:srclen;
+    t.n = t.n + 1;
+    return 1;
 }
 
 open ls_bit64 ld_load_at:(ls_bit64)base,i:(ls_bit64)i{
@@ -93,7 +123,7 @@ open LdLayout *ld_new:(){
     l.img_vmaddr = 0;
     l.img_size = 0;
     l.img_src_ptr = 0;
-    l.img_src_len = 0;
+    l.img_tab = 0;
     // 6 个固定输出节：text / cstring / data / bss / proof / ctor
     l.sec_kind    = mo_rd_grow_one:(6 * 8);
     l.sec_fileoff = mo_rd_grow_one:(6 * 8);
@@ -263,11 +293,17 @@ open ls_bit64 sym_assign_addrs:(SymSoA *)syms,objs:(MoObjSoA *)objs,l:(LdLayout 
             ls_bit64 obj = ls_plat_loadu64:(syms.obj_idx + i * 8);
             ls_bit64 s_n = ls_plat_loadu64:(syms.sect + i * 8);   // 1-based 节号
 
-            // G1b（2026-12-18）：来自 .lslib 的符号（obj_idx == 0-1）
-            //   地址 = 镜像 vmaddr + 库内 value
-            or (obj == (0 - 1) && l.img_size > 0) {
-                ls_bit64 dv = ls_plat_loadu64:(syms.value + i * 8);
-                ls_plat_storeu64:(syms.out_addr + i * 8),v:(l.img_vmaddr + dv);
+            // G1b/G1c（2026-12-18）：来自 .lslib 的符号：obj_idx = (0-1) - img_idx（高段哨兵）
+            //   地址 = 该镜像 vmaddr + 库内 value
+            or (obj >= 0x4000000000000000) {
+                ls_bit64 ik = (0 - 1) - obj;
+                ls_bit64 itab = l.img_tab;
+                or (itab != 0) {
+                    ls_bit64 ivma = ls_plat_loadu64:(itab + 8);
+                    ls_bit64 ivm = ls_plat_loadu64:(ivma + ik * 8);
+                    ls_bit64 dv = ls_plat_loadu64:(syms.value + i * 8);
+                    ls_plat_storeu64:(syms.out_addr + i * 8),v:(ivm + dv);
+                };
             };
             or (obj < objs.n_objs && s_n > 0) {
                 ls_bit64 si = s_n - 1;

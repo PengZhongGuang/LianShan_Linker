@@ -23,7 +23,7 @@ import ls_platform;
 // 读一个 MH_DYLIB 文件，把导出符号加进 syms
 //   返回 1 成功（文件是 dylib 且读完）/ 0 不是 dylib 或读失败
 //   （调用方自己先决定是否调用；本函数只读不判扩展名）
-open ls_bit64 mo_dylib_merge:(SymSoA *)syms,path_ptr:(ls_bit64)path_ptr,path_len:(ls_bit64)path_len{
+open ls_bit64 mo_dylib_merge:(SymSoA *)syms,path_ptr:(ls_bit64)path_ptr,path_len:(ls_bit64)path_len,img_idx:(ls_bit64)img_idx{
     // 1. 读整个文件
     ls_bit64 fd = mo_rd_open:path_ptr,f:0,m:0;
     or (fd < 0) { return 0; };
@@ -90,7 +90,7 @@ open ls_bit64 mo_dylib_merge:(SymSoA *)syms,path_ptr:(ls_bit64)path_ptr,path_len
                     or (nl > 0) {
                         // 同名已在表里 → 跳过（import 复制会重复）
                         or ((sym_find_global_def:syms,name_ptr:np,name_len:nl) == (0 - 1)) {
-                            ls_bit64 idx = sym_insert:syms,name_ptr:np,name_len:nl,kind:1,obj_idx:(0 - 1);
+                            ls_bit64 idx = sym_insert:syms,name_ptr:np,name_len:nl,kind:1,obj_idx:((0 - 1) - img_idx);
                             mo_store_at:syms.sect,i:idx,v:nsect;
                             // G1b（2026-12-18）：保存库内 value（镜像基址 + value = 最终地址）
                             mo_store_at:syms.value,i:idx,v:nval;
@@ -105,3 +105,114 @@ open ls_bit64 mo_dylib_merge:(SymSoA *)syms,path_ptr:(ls_bit64)path_ptr,path_len
     return 1;
 }
 
+
+// ============================================================
+// G1c（2026-12-18）：chained fixup 重写
+//   把 .lslib 镜像里的 chained fixup 指针当场改成「绝对地址」：
+//     - bind（bit63=1, DYLD_CHAINED_PTR_64_OFFSET）→ 查 import 名 → syms 的 out_addr
+//     - rebase（bit63=0）→ img_vmaddr + (v & 0xFFFFFFFFF)
+//   改完后的字节可直接搬走（我们的输出没有 LC_DYLD_CHAINED_FIXUPS，内核不会重放）
+//
+//   buf: 整个 .lslib 文件读入内存的指针（原地改）
+//   返回 1 成功 / 0 失败
+// ------------------------------------------------------------
+// 解析一个 bind 项：ord → import 名 → syms 的 out_addr
+//   ibase: import 表基址（buf 内偏移）；sbase: 字符串池基址；impcnt: 条目数
+//   返回 0 = 找不到（保持 0）
+open ls_bit64 mo_dylib_bind_addr:(ls_bit64)buf,ibase:(ls_bit64)ibase,sbase:(ls_bit64)sbase,impcnt:(ls_bit64)impcnt,ord:(ls_bit64)ord,syms:(SymSoA *)syms{
+    or (ord >= impcnt) { return 0; };
+    ls_bit64 iv = mo_u32:buf,off:(ibase + ord * 4);
+    ls_bit64 nmoff = iv >> 9;
+    ls_bit64 np = buf + sbase + nmoff;
+    ls_bit64 nl = 0;
+    ls_bit64 ch = ls_plat_load1:(np + nl);
+    loop (; ch != 0 ; ; ;) {
+        nl = nl + 1;
+        ch = ls_plat_load1:(np + nl);
+    };
+    ls_bit64 fidx = sym_find_defined:syms,name_ptr:np,name_len:nl;
+    or (fidx == (0 - 1)) { return 0; };
+    return ls_plat_loadu64:(syms.out_addr + fidx * 8);
+}
+
+// 改一个链节点（*fo 处的 v），返回下一个节点偏移（0 = 链结束）
+open ls_bit64 mo_dylib_patch_node:(ls_bit64)buf,fo:(ls_bit64)fo,v:(ls_bit64)v,img_vmaddr:(ls_bit64)img_vmaddr,ibase:(ls_bit64)ibase,sbase:(ls_bit64)sbase,impcnt:(ls_bit64)impcnt,syms:(SymSoA *)syms{
+    ls_bit64 is_bind = (v >> 63) & 1;
+    ls_bit64 nv = 0;
+    or (is_bind == 1) {
+        ls_bit64 ord = v & 0xFFFFFF;
+        nv = mo_dylib_bind_addr:buf,ibase:ibase,sbase:sbase,impcnt:impcnt,ord:ord,syms:syms;
+    };
+    or (is_bind == 0) {
+        ls_bit64 tgt = v & 0xFFFFFFFFF;
+        nv = img_vmaddr + tgt;
+    };
+    ls_plat_storeu64:(buf + fo),v:nv;
+    return (v >> 51) & 0xFFF;
+}
+
+open ls_bit64 mo_dylib_patch_image:(ls_bit64)buf,fsz:(ls_bit64)fsz,img_vmaddr:(ls_bit64)img_vmaddr,syms:(SymSoA *)syms{
+    // 1. 找 LC_DYLD_CHAINED_FIXUPS (0x80000034)
+    ls_bit64 ncmds = mo_u32:buf,off:16;
+    ls_bit64 off = 32;
+    ls_bit64 fix_off = 0;
+    ls_bit64 ci = 0;
+    loop (; ci < ncmds ; ; ;) {
+        or (off + 8 > fsz) { ci = ncmds; };
+        or (off + 8 <= fsz) {
+            ls_bit64 cmd = mo_u32:buf,off:off;
+            ls_bit64 cmdsize = mo_u32:buf,off:(off + 4);
+            or (cmd == 0x80000034) { fix_off = mo_u32:buf,off:(off + 8); };
+            or (cmdsize < 8) { ci = ncmds; };
+            or (cmdsize >= 8) { off = off + cmdsize; };
+        };
+        ci = ci + 1;
+    };
+    or (fix_off == 0) { return 1; };
+
+    // 2. header
+    ls_bit64 f_starts  = mo_u32:buf,off:(fix_off + 4);
+    ls_bit64 f_imports = mo_u32:buf,off:(fix_off + 8);
+    ls_bit64 f_symbols = mo_u32:buf,off:(fix_off + 12);
+    ls_bit64 f_impcnt  = mo_u32:buf,off:(fix_off + 16);
+    or (f_impcnt == 0) { return 1; };
+    ls_bit64 ibase = fix_off + f_imports;
+    ls_bit64 sbase = fix_off + f_symbols;
+    ls_bit64 sbase_im = fix_off + f_starts;
+
+    // 3. 逐段
+    ls_bit64 seg_count = mo_u32:buf,off:sbase_im;
+    ls_bit64 si = 0;
+    loop (; si < seg_count ; ; ;) {
+        ls_bit64 s_off = mo_u32:buf,off:(sbase_im + 4 + si * 4);
+        or (s_off != 0) {
+            ls_bit64 q = sbase_im + s_off;
+            ls_bit64 page_size = mo_u16:buf,off:(q + 4);
+            ls_bit64 seg_off = mo_u64:buf,off:(q + 8);
+            ls_bit64 page_cnt = mo_u16:buf,off:(q + 20);
+            ls_bit64 p = 0;
+            loop (; p < page_cnt ; ; ;) {
+                ls_bit64 w = mo_u16:buf,off:(q + 22 + p * 2);
+                or (w != 0xFFFF && (w & 0x8000) == 0) {
+                    ls_bit64 coff = w;
+                    ls_bit64 more = 1;
+                    loop (; more == 1 ; ; ;) {
+                        ls_bit64 fo = seg_off + p * page_size + coff;
+                        or (fo + 8 > fsz) {
+                            more = 0;
+                        };
+                        or (fo + 8 <= fsz) {
+                            ls_bit64 v = mo_u64:buf,off:fo;
+                            ls_bit64 nxt = mo_dylib_patch_node:buf,fo:fo,v:v,img_vmaddr:img_vmaddr,ibase:ibase,sbase:sbase,impcnt:f_impcnt,syms:syms;
+                            or (nxt == 0) { more = 0; };
+                            or (nxt != 0) { coff = coff + nxt * 4; };
+                        };
+                    };
+                };
+                p = p + 1;
+            };
+        };
+        si = si + 1;
+    };
+    return 1;
+}

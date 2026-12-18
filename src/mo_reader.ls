@@ -564,3 +564,14 @@ open ls_bit64 mo_rd_dylib_image_copy:(ls_bit64)path_ptr,path_len:(ls_bit64)path_
     };
     return 1;
 }
+
+// G1c（2026-12-18）：把内存块 src[0..n) 拷到 dst+at_off
+open ls_bit64 mo_rd_copy_into:(ls_bit64)src,dst:(ls_bit64)dst,at_off:(ls_bit64)at_off,n:(ls_bit64)n{
+    ls_bit64 i = 0;
+    loop (; i < n ; ; ;) {
+        ls_bit64 b = ls_plat_load1:(src + i);
+        ls_plat_store1:(dst + at_off + i),v:b;
+        i = i + 1;
+    };
+    return 1;
+}

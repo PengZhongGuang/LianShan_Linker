@@ -614,11 +614,11 @@ open ls_bit64 mo_write_exec:(MoObjSoA *)objs,syms:(SymSoA *)syms,l:(LdLayout *)l
     };
     // 写镜像内容（G1b：由 ld_main 在 syms 里留的 l.img_fileoff 指示来源）
     or (img_size > 0) {
+        // G1c：镜像来自 ld_main 拼好的 blob（内存），不再读文件
         ls_bit64 img_src = l.img_src_ptr;
-        ls_bit64 img_srclen = l.img_src_len;
         ls_bit64 img_optr = o.ptr;
         ls_bit64 img_olen = o.len;
-        mo_rd_dylib_image_copy:img_src,path_len:img_srclen,out_ptr:img_optr,at_off:img_olen,le_off:img_size;
+        mo_rd_copy_into:img_src,dst:img_optr,at_off:img_olen,n:img_size;
         o.len = o.len + img_size;
     };
     // 补齐到 symtab

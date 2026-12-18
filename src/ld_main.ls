@@ -496,19 +496,22 @@ open ls_bit64 lsld_main:(ls_bit64)argc,argv:(ls_bit64)argv,envp:(ls_bit64)envp{
         mo_rd_print_cstr:"lsld: sym_merge failed\n";
         return 1;
     };
-    // 2.5 G1：把 .lslib 的导出符号并进符号表（只收名字，不分配地址）
+    // 2.5 G1：把 .lslib 的导出符号并进符号表（只收名字；地址留给 sym_assign_addrs）
+    //     G1c：按 .lslib 出现顺序编号 img_ord，符号 obj_idx = (0-1) - img_ord
     ls_bit64 di2 = 0;
+    ls_bit64 img_ord = 0;
     loop (; di2 < opt.n_libs ; ; ;) {
         ls_bit64 dlp = ls_plat_loadu64:(opt.libs + di2 * 8);
         ls_bit64 dlpl = mo_rd_strlen:dlp;
         ls_bit64 dlk = ls_plat_loadu64:(opt.lib_kinds + di2 * 8);
         or (dlk == 1) {
-            ls_bit64 drc = mo_dylib_merge:syms,path_ptr:dlp,path_len:dlpl;
+            ls_bit64 drc = mo_dylib_merge:syms,path_ptr:dlp,path_len:dlpl,img_idx:img_ord;
             or (opt.verbose == 1 && drc == 1) {
                 mo_rd_print_cstr:"lsld: dylib ";
                 mo_rd_print:dlp,n:dlpl;
                 mo_rd_print_cstr:"\n";
             };
+            img_ord = img_ord + 1;
         };
         di2 = di2 + 1;
     };
@@ -571,50 +574,75 @@ open ls_bit64 lsld_main:(ls_bit64)argc,argv:(ls_bit64)argv,envp:(ls_bit64)envp{
         return 1;
     };
 
-    // 4.5 G1b：设置 .lslib 镜像（若有 -l .lslib，取第一个做镜像）
+    // 4.5 G1c（2026-12-18）：多 .lslib 镜像
+    //   每个 kind==1 的库读全文件进 buf；镜像 vmaddr 从 __DATA 末尾往后排（按页对齐）
+    ImgSoA *itab = img_new:;
+    ls_bit64 img_base = l.data_vmaddr + ((l.data_size + MO_PAGE_SIZE - 1) & (0 - MO_PAGE_SIZE));
+    ls_bit64 img_cur = 0;
     ls_bit64 img_i = 0;
     loop (; img_i < opt.n_libs ; ; ;) {
         ls_bit64 ik = ls_plat_loadu64:(opt.lib_kinds + img_i * 8);
-        or (ik == 1 && l.img_size == 0) {
+        or (ik == 1) {
             ls_bit64 ip = ls_plat_loadu64:(opt.libs + img_i * 8);
             ls_bit64 ipl = mo_rd_strlen:ip;
             ls_bit64 isz = mo_rd_alloc_p:8;
             ls_bit64 irc = mo_rd_dylib_image_info:ip,path_len:ipl,out_len_ptr:isz;
             or (irc == 1) {
-                l.img_size = ls_plat_loadu64:isz;
-                l.img_src_ptr = ip;
-                l.img_src_len = ipl;
-                // 镜像 vmaddr 基址 = __DATA 之后（页对齐）
-                ls_bit64 dvsz = (l.data_size + MO_PAGE_SIZE - 1) & (0 - MO_PAGE_SIZE);
-                l.img_vmaddr = l.data_vmaddr + dvsz;
-                or (opt.verbose == 1) {
-                    mo_rd_print_cstr:"lsld: image size=";
-                    mo_rd_print_int:l.img_size;
-                    mo_rd_print_cstr:" vmaddr=";
-                    mo_rd_print_int:l.img_vmaddr;
-                    mo_rd_print_cstr:"\n";
+                ls_bit64 isize = ls_plat_loadu64:isz;
+                ls_bit64 ifd = mo_rd_open:ip,f:0,m:0;
+                ls_bit64 ifsz = ls_plat_lseek:ifd,off:0,whence:2;
+                ls_plat_lseek:ifd,off:0,whence:0;
+                ls_bit64 ibuf = mo_alloc_file:ifsz;
+                ls_bit64 irdn = ls_read:ifd,buf:ibuf,n:(ifsz + 64);
+                mo_rd_close:ifd;
+                or (irdn >= 32) {
+                    img_add:itab,vm:(img_base + img_cur),sz:isize,buf:ibuf,srclen:ifsz;
+                    img_cur = img_cur + ((isize + MO_PAGE_SIZE - 1) & (0 - MO_PAGE_SIZE));
+                    or (opt.verbose == 1) {
+                        mo_rd_print_cstr:"lsld: image size=";
+                        mo_rd_print_int:isize;
+                        mo_rd_print_cstr:" vmaddr=";
+                        mo_rd_print_int:(img_base + img_cur - ((isize + MO_PAGE_SIZE - 1) & (0 - MO_PAGE_SIZE)));
+                        mo_rd_print_cstr:"\n";
+                    };
                 };
             };
         };
         img_i = img_i + 1;
     };
-    // 多个 .lslib：当前只支持一个镜像（后面的符号地址会是 0）→ 明确报错
-    ls_bit64 img_n = 0;
-    ls_bit64 img_j = 0;
-    loop (; img_j < opt.n_libs ; ; ;) {
-        ls_bit64 jk = ls_plat_loadu64:(opt.lib_kinds + img_j * 8);
-        or (jk == 1) { img_n = img_n + 1; };
-        img_j = img_j + 1;
-    };
-    or (img_n > 1) {
-        mo_rd_print_cstr:"lsld: only one .lslib is supported (got ";
-        mo_rd_print_int:img_n;
-        mo_rd_print_cstr:") — link the rest as .a instead\n";
-        return 1;
+    l.img_tab = itab;
+    l.img_vmaddr = img_base;
+    l.img_size = img_cur;            // blob 总大小（页对齐的每镜像之和）
+    or (opt.verbose == 1 && itab.n > 0) {
+        mo_rd_print_cstr:"lsld: images=";
+        mo_rd_print_int:itab.n;
+        mo_rd_print_cstr:" total=";
+        mo_rd_print_int:img_cur;
+        mo_rd_print_cstr:"\n";
     };
 
     // 5. 算符号地址
     sym_assign_addrs:syms,objs:objs,l:l;
+
+    // 5.5 G1c：chained fixup 重写 + 拼镜像 blob
+    //   每个镜像：patch_image（bind→符号绝对地址；rebase→vmaddr+target）
+    //   再按页对齐拷进 blob（大小 = img_cur）；writer 从 blob 拷到输出
+    or (itab.n > 0) {
+        ls_bit64 blob = mo_rd_grow_one:(img_cur + 64);
+        ls_bit64 bi = 0;
+        ls_bit64 boff = 0;
+        loop (; bi < itab.n ; ; ;) {
+            ls_bit64 bvm = ls_plat_loadu64:(itab.vmaddr + bi * 8);
+            ls_bit64 bsz = ls_plat_loadu64:(itab.size + bi * 8);
+            ls_bit64 bbuf = ls_plat_loadu64:(itab.buf + bi * 8);
+            ls_bit64 bsrclen = ls_plat_loadu64:(itab.srclen + bi * 8);
+            mo_dylib_patch_image:bbuf,fsz:bsrclen,img_vmaddr:bvm,syms:syms;
+            mo_rd_copy_into:bbuf,dst:blob,at_off:boff,n:bsz;
+            boff = boff + ((bsz + MO_PAGE_SIZE - 1) & (0 - MO_PAGE_SIZE));
+            bi = bi + 1;
+        };
+        l.img_src_ptr = blob;
+    };
 
     // 6. 入口偏移
     ls_bit64 start_addr = mo_load_at:syms.out_addr,i:start_idx;
