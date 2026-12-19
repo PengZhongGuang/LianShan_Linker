@@ -77,6 +77,7 @@ open const ls_bit64 SEC_PROOF      = 5;
 //   _start 用 __ls_ctor_begin/__ls_ctor_end 夹住逐个调用（module §1.2.9）
 open const ls_bit64 SEC_CTOR       = 6;
 open const ls_bit64 SEC_GOT        = 7;   // __DATA,__got（GOT 槽：.quad 符号地址）
+open const ls_bit64 SEC_FINGER     = 8;   // __TEXT,__lsfinger（2026-12-19 重名问题：函数体指纹，只读不输出）
 open const ls_bit64 SEC_UNKNOWN    = 0;
 
 open const ls_bit64 SEG_TEXT       = 1;

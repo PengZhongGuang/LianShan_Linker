@@ -218,14 +218,10 @@ open ls_bit64 sym_merge_all:(MoObjSoA *)objs,syms:(SymSoA *)syms{
                 ls_bit64 skip = 0;
                 or (nt == 0x0E) {
                     kind = 1;                       // N_SECT：已定义
-                    or ((ntype & 1) != 0) {
-                        // 全局定义：按名字去重。
-                        //   连山 import 会把函数实体复制进每个 .o → 同名全局必然重复。
-                        //   策略：保留第一个，后续同名的直接跳过（不报错，因同名同义）。
-                        or ((sym_find_global_def:syms,name_ptr:name_ptr,name_len:name_len) != (0 - 1)) {
-                            skip = 1;
-                        };
-                    };
+                    // 2026-12-19 重名问题：
+                    //   原来这里「同名全局定义直接 skip」→ 不同体撞名会静默用第一个（错）。
+                    //   现在不 skip，两个同名全局都进 syms，第 1 个作为解析目标（reloc 用），
+                    //   真正的判断交给 fp_check_syms（按 __lsfinger 指纹：同体=放行，异体=报错）。
                 };
                 or (nt == 0x00 && (ntype & 1) != 0) {
                     // 2026-12-18：common（C 的 tentative definition，如 `int x;`）
@@ -295,6 +291,216 @@ open ls_bit64 weak_has:(WeakSoA *)w,name_ptr:(ls_bit64)name_ptr,name_len:(ls_bit
 
 // 检查未定义符号是否都有定义（_start 等 runtime 符号必须齐）
 //   weak：弱符号白名单（可为 0 = 没有白名单）
+// ------------------------------------------------------------
+// 2026-12-19（重名问题·函数体指纹）：
+//   编译器给每个函数在 __TEXT,__lsfinger 段留一条「逻辑符号名 + body_hash」：
+//     .ascii "LSFINGER1"  9 字节
+//     .long ver=1  .long n_entries
+//     每条: .short name_len + name[name_len] + .quad body_hash（8 字节小端）
+//     尾部 .ascii "LSFINGERE"  9 字节
+//   → 链接器在 sym_merge_all 之后比对「同名全局定义」的指纹：
+//     同指纹 = 同义（连山 import 会复制函数实体）→ 静默去重（保留第一个）
+//     不同指纹 = 同名不同体 → 报错拒绝链接（否则静默用错函数）
+//
+//   FpSoA：所有 .o 的指纹条目（name_ptr/name_len/hash/obj_idx）
+// ------------------------------------------------------------
+open bitGroup FpSoA {
+    ls_bit64 name_ptr;
+    ls_bit64 name_len;
+    ls_bit64 hash;
+    ls_bit64 obj_idx;
+    ls_bit64 n;
+    ls_bit64 cap;
+}
+
+open ls_bit64 fp_ensure_cap:(FpSoA *)f{
+    or (f.n < f.cap) { return 0; };
+    ls_bit64 ncap = f.cap * 2;
+    or (ncap == 0) { ncap = 64; };
+    ls_bit64 ob = f.cap * 8;
+    ls_bit64 nb = ncap * 8;
+    f.name_ptr = mo_rd_grow:f.name_ptr,oldbytes:ob,newbytes:nb;
+    f.name_len = mo_rd_grow:f.name_len,oldbytes:ob,newbytes:nb;
+    f.hash     = mo_rd_grow:f.hash,oldbytes:ob,newbytes:nb;
+    f.obj_idx  = mo_rd_grow:f.obj_idx,oldbytes:ob,newbytes:nb;
+    f.cap = ncap;
+    return 0;
+}
+
+open FpSoA *fp_new:(){
+    FpSoA *f = mo_rd_grow_one:64;
+    f.name_ptr = 0;
+    f.name_len = 0;
+    f.hash = 0;
+    f.obj_idx = 0;
+    f.n = 0;
+    f.cap = 0;
+    fp_ensure_cap:f;
+    return f;
+}
+
+open ls_bit64 fp_add:(FpSoA *)f,name_ptr:(ls_bit64)name_ptr,name_len:(ls_bit64)name_len,hash:(ls_bit64)hash,obj_idx:(ls_bit64)obj_idx{
+    fp_ensure_cap:f;
+    ls_bit64 idx = f.n;
+    ss_store_at:f.name_ptr,i:idx,v:name_ptr;
+    ss_store_at:f.name_len,i:idx,v:name_len;
+    ss_store_at:f.hash,i:idx,v:hash;
+    ss_store_at:f.obj_idx,i:idx,v:obj_idx;
+    f.n = idx + 1;
+    return idx;
+}
+
+// 查一个符号名 + 指纹是否已在 FpSoA 里
+//   返回 1 = 命中且 hash 相同；返回值由调用方另行判「名字命中但 hash 不同」用 fp_hash_of 取
+open ls_bit64 fp_find:(FpSoA *)f,name_ptr:(ls_bit64)name_ptr,name_len:(ls_bit64)name_len,hash:(ls_bit64)hash{
+    ls_bit64 i = 0;
+    loop (; i < f.n ; ; ;) {
+        ls_bit64 nl = ss_load_at:f.name_len,i:i;
+        or (nl == name_len) {
+            ls_bit64 np = ss_load_at:f.name_ptr,i:i;
+            or ((mo_str_eq:np,al:name_len,bp:name_ptr,bl:name_len) == 1) {
+                ls_bit64 h = ss_load_at:f.hash,i:i;
+                or (h == hash) { return 1; };
+                return 0;
+            };
+        };
+        i = i + 1;
+    };
+    return 0;
+}
+
+// 从 .o 的 __lsfinger 段读条目，灌进 FpSoA（段偏移 0 或无该段 → 跳过）
+//   buf    : 整个 .o 的内存副本（objs.bytes 那槽）
+//   foff   : 段在 .o 内的文件偏移
+//   fsize  : 段大小
+//   oi     : 该 .o 的槽号
+//   返回 1 成功 / 0 该段格式错（视为没有指纹）
+open ls_bit64 fp_load_obj:(FpSoA *)f,buf:(ls_bit64)buf,foff:(ls_bit64)foff,fsize:(ls_bit64)fsize,oi:(ls_bit64)oi{
+    or (foff == 0 || fsize < 28) { return 0; };
+    // 魔数 "LSFINGER1"
+    or (ls_plat_load1:(buf + foff + 0) != 76) { return 0; };  // L
+    or (ls_plat_load1:(buf + foff + 1) != 83) { return 0; };  // S
+    or (ls_plat_load1:(buf + foff + 2) != 70) { return 0; };  // F
+    or (ls_plat_load1:(buf + foff + 3) != 73) { return 0; };  // I
+    or (ls_plat_load1:(buf + foff + 4) != 78) { return 0; };  // N
+    or (ls_plat_load1:(buf + foff + 5) != 71) { return 0; };  // G
+    or (ls_plat_load1:(buf + foff + 6) != 69) { return 0; };  // E
+    or (ls_plat_load1:(buf + foff + 7) != 82) { return 0; };  // R
+    or (ls_plat_load1:(buf + foff + 8) != 49) { return 0; };  // 1
+    // 布局：9 字节魔数 + u32 ver（偏移 9）+ u32 n_ent（偏移 13）+ 条目从 17 开始
+    ls_bit64 le4 = ls_plat_loadu32:(buf + foff + 9);
+    ls_bit64 be4 = ls_plat_loadu32:(buf + foff + 13);
+    ls_bit64 ver = le4 & 0xFFFFFFFF;
+    ls_bit64 nent = be4 & 0xFFFFFFFF;
+    or (ver != 1) { return 0; };
+    ls_bit64 cur = foff + 17;
+    ls_bit64 lim = foff + fsize;
+    ls_bit64 i = 0;
+    loop (; i < nent ; ; ;) {
+        or (cur + 2 > lim) { return 1; };
+        ls_bit64 nlen = ls_plat_loadu32:(buf + cur) & 0xFFFF;
+        cur = cur + 2;
+        or (cur + nlen + 8 > lim) { return 1; };
+        ls_bit64 np = buf + cur;
+        cur = cur + nlen;
+        ls_bit64 h = ls_plat_loadu64:(buf + cur);
+        cur = cur + 8;
+        fp_add:f,name_ptr:np,name_len:nlen,hash:h,obj_idx:oi;
+        i = i + 1;
+    };
+    return 1;
+}
+
+// ------------------------------------------------------------
+// 2026-12-19（重名问题）：同名全局定义的指纹比对
+//   objs: 所有 .o；syms: 已合并的符号表；fps: 已由 fp_load_obj 灌好的指纹表
+//   规则：每个全局定义（kind==1 且 out_ext==1）在 __lsfinger 里找「同名 + 同 hash」
+//         → 有 = 指纹一致，通过；有同名但 hash 不同 → 同名不同体，报错
+//         → 没有指纹条目（老版 .o / 没 body_hash）→ 放过（不阻断老对象）
+//   返回 1 = 全部一致 / 0 = 发现冲突（打印冲突信息）
+// ------------------------------------------------------------
+open ls_bit64 fp_check_row:(FpSoA *)fps,np:(ls_bit64)np,nl:(ls_bit64)nl{
+    ls_bit64 j = 0;
+    loop (; j < fps.n ; ; ;) {
+        ls_bit64 fnl = ss_load_at:fps.name_len,i:j;
+        or (fnl == nl) {
+            ls_bit64 fnp = ss_load_at:fps.name_ptr,i:j;
+            or ((mo_str_eq:fnp,al:nl,bp:np,bl:nl) == 1) { return j; };
+        };
+        j = j + 1;
+    };
+    return (0 - 1);
+}
+
+open ls_bit64 fp_hash_for:(FpSoA *)fps,oi:(ls_bit64)oi,np:(ls_bit64)np,nl:(ls_bit64)nl{
+    ls_bit64 m = 0;
+    loop (; m < fps.n ; ; ;) {
+        ls_bit64 moi = ss_load_at:fps.obj_idx,i:m;
+        or (moi == oi) {
+            ls_bit64 mnl = ss_load_at:fps.name_len,i:m;
+            or (mnl == nl) {
+                ls_bit64 mnp = ss_load_at:fps.name_ptr,i:m;
+                or ((mo_str_eq:mnp,al:mnl,bp:np,bl:nl) == 1) {
+                    return ss_load_at:fps.hash,i:m;
+                };
+            };
+        };
+        m = m + 1;
+    };
+    return 0;
+}
+
+open ls_bit64 fp_check_syms:(FpSoA *)fps,syms:(SymSoA *)syms{
+    // 按 syms 里出现的每个「同名」（任意 kind）收集它来自哪些 .o，
+    // 再到 fps 里找「那个 .o 的这个函数」的指纹 → 同名的指纹必须一致
+    ls_bit64 bad = 0;
+    ls_bit64 i = 0;
+    loop (; i < syms.n_syms ; ; ;) {
+        ls_bit64 np = ls_plat_loadu64:(syms.name_ptr + i * 8);
+        ls_bit64 nl = ls_plat_loadu64:(syms.name_len + i * 8);
+        ls_bit64 _c0 = ls_plat_load1:np;
+        or (nl > 0 && _c0 == 95) { np = np + 1; nl = nl - 1; };
+        // 该名字在 fps 里第一次出现的 hash（作为基准）
+        ls_bit64 base_h = 0 - 1;
+        ls_bit64 m = 0;
+        loop (; m < fps.n ; ; ;) {
+            ls_bit64 mnl = ss_load_at:fps.name_len,i:m;
+            or (mnl == nl) {
+                ls_bit64 mnp = ss_load_at:fps.name_ptr,i:m;
+                or ((mo_str_eq:mnp,al:mnl,bp:np,bl:nl) == 1) {
+                    or (base_h == (0 - 1)) { base_h = ss_load_at:fps.hash,i:m; };
+                };
+            };
+            m = m + 1;
+        };
+        or (base_h != (0 - 1)) {
+            // 有指纹基准 → 该名字在 fps 里所有 entry 的 hash 必须都 == base_h
+            ls_bit64 a = 0;
+            loop (; a < fps.n ; ; ;) {
+                ls_bit64 anl = ss_load_at:fps.name_len,i:a;
+                or (anl == nl) {
+                    ls_bit64 anp = ss_load_at:fps.name_ptr,i:a;
+                    ls_bit64 e = mo_str_eq:anp,al:anl,bp:np,bl:nl;
+                    or (e == 1) {
+                        ls_bit64 ah = ss_load_at:fps.hash,i:a;
+                        or (ah != base_h) {
+                            mo_rd_print_cstr:"lsld: 同名不同体: ";
+                            mo_rd_print:np,n:nl;
+                            mo_rd_print_cstr:"\n";
+                            bad = bad + 1;
+                            a = fps.n;
+                        };
+                    };
+                };
+                a = a + 1;
+            };
+        };
+        i = i + 1;
+    };
+    return (bad == 0);
+}
+
+
 open ls_bit64 sym_check_undef:(SymSoA *)syms{
     ls_bit64 n_weak = 0;
     ls_bit64 i = 0;

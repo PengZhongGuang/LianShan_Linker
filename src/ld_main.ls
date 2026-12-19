@@ -684,6 +684,26 @@ open ls_bit64 lsld_main:(ls_bit64)argc,argv:(ls_bit64)argv,envp:(ls_bit64)envp{
     ls_bit64 _cel = 13;
     sym_synth_ctor_bounds:syms,bptr:_cbp,blen:_cbl,eptr:_cep,elen:_cel;
 
+    // 3.32（2026-12-19 重名问题·函数体指纹）：
+    //   把每个 .o 的 __lsfinger 段读进 FpSoA，再对 syms 里每个全局定义做「同名+指纹」比对
+    //   同指纹（连山 import 复制函数实体）= 同义 → 放行；同名不同体 → 报错拒绝。
+    FpSoA *fps = fp_new:;
+    ls_bit64 fpoi = 0;
+    loop (; fpoi < objs.n_objs ; ; ;) {
+        ls_bit64 foff = ls_plat_loadu64:(objs.ls_fp + fpoi * 8);
+        ls_bit64 fsz  = ls_plat_loadu64:(objs.ls_fp_size + fpoi * 8);
+        or (foff != 0 && fsz != 0) {
+            ls_bit64 fbuf = ls_plat_loadu64:(objs.bytes + fpoi * 8);
+            fp_load_obj:fps,buf:fbuf,foff:foff,fsize:fsz,oi:fpoi;
+        };
+        fpoi = fpoi + 1;
+    };
+    ls_bit64 fck = fp_check_syms:fps,syms:syms;
+    or (fck == 0) {
+        mo_rd_print_cstr:"lsld: 同名不同体（函数体指纹不一致）\n";
+        return 1;
+    };
+
     or ((sym_check_undef:syms) == 0) {
         mo_rd_print_cstr:"lsld: undefined symbols\n";
         return 1;

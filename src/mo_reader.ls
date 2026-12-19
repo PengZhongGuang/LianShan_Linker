@@ -40,6 +40,8 @@ open bitGroup MoObjSoA {
     ls_bit64 strsize;
     ls_bit64 n_sects;       // 本 .o 内 __TEXT/__DATA 节数
     ls_bit64 sect_blk;      // 每 obj 一块 64*8，存：kind/offset/addr/size/reloff/nreloc/align/flags
+    ls_bit64 ls_fp;         // 2026-12-19：__lsfinger 段在 .o 内的文件偏移（0=没有）
+    ls_bit64 ls_fp_size;    // 2026-12-19：__lsfinger 段大小
     ls_bit64 n_objs;
     ls_bit64 cap_objs;
 }
@@ -157,6 +159,8 @@ open ls_bit64 mo_ensure_obj_cap:(MoObjSoA *)objs{
     objs.strsize  = mo_rd_grow:objs.strsize,oldbytes:ob,newbytes:nb;
     objs.n_sects  = mo_rd_grow:objs.n_sects,oldbytes:ob,newbytes:nb;
     objs.sect_blk = mo_rd_grow:objs.sect_blk,oldbytes:ob,newbytes:nb;
+    objs.ls_fp    = mo_rd_grow:objs.ls_fp,oldbytes:ob,newbytes:nb;
+    objs.ls_fp_size = mo_rd_grow:objs.ls_fp_size,oldbytes:ob,newbytes:nb;
     objs.cap_objs = ncap;
     return 0;
 }
@@ -177,6 +181,8 @@ open MoObjSoA *mo_objs_new:(ls_bit64)init_cap{
     o.strsize  = 0;
     o.n_sects  = 0;
     o.sect_blk = 0;
+    o.ls_fp = 0;
+    o.ls_fp_size = 0;
     mo_ensure_obj_cap:o;   // 预分配
     return o;
 }
@@ -206,6 +212,8 @@ open ls_bit64 mo_sect_kind:(ls_bit64)base,off:(ls_bit64)off{
     or (c2 == 98 && c3 == 115 && c4 == 115) { return SEC_BSS; };        // bss
     // __proof
     or (c2 == 112 && c3 == 114 && c4 == 111) { return SEC_PROOF; };     // pro
+    // __lsfinger（2026-12-19 重名问题：编译器给每个函数留「符号名+body_hash」指纹，链接器只读不输出）
+    or (c2 == 108 && c3 == 115 && c4 == 102 && c5 == 105) { return SEC_FINGER; };   // _lsfi
     // __ls_ctor（模块构造器表）
     or (c2 == 108 && c3 == 115 && c4 == 95 && c5 == 99) { return SEC_CTOR; };   // _ls_c
     // __mod_init_func（C 的 __attribute__((constructor))：.quad 函数指针数组）
@@ -280,6 +288,15 @@ open ls_bit64 mo_parse_one:(MoObjSoA *)objs,idx:(ls_bit64)idx,buf:(ls_bit64)buf,
             ls_bit64 si = 0;
             loop (; si < nsects ; si = si + 1; ;) {
                 ls_bit64 kind = mo_sect_kind:buf,off:(s_off + si * MO_SECT64_SIZE);
+                // 2026-12-19 重名问题：__lsfinger 不进节表（不占 sec 槽），只记偏移/大小
+                or (kind == SEC_FINGER) {
+                    ls_bit64 fsb = s_off + si * MO_SECT64_SIZE;
+                    ls_bit64 fso = mo_u32:buf,off:(fsb + 48);
+                    ls_bit64 fss = mo_u64:buf,off:(fsb + 40);
+                    ls_plat_storeu64:(objs.ls_fp + idx * 8),v:fso;
+                    ls_plat_storeu64:(objs.ls_fp_size + idx * 8),v:fss;
+                    kind = SEC_UNKNOWN;
+                };
                 // 只收我们要的节
                 or (kind != SEC_UNKNOWN && n_sects < 8) {
                     ls_bit64 sk = kind;
