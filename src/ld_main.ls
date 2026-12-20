@@ -94,6 +94,20 @@ open ls_bit64 ld_is_flag:(ls_bit64)arg,alen:(ls_bit64)alen,ch:(ls_bit64)ch{
     return r;
 }
 
+// 2026-12-20：判断路径是否以 ".lslib" 结尾（6 字符）
+open ls_bit64 ld_ends_lslib:(ls_bit64)arg,alen:(ls_bit64)alen{
+    or (alen < 6) { return 0; };
+    ls_bit64 b = alen - 6;
+    ls_bit64 c0 = ls_plat_load1:(arg + b);
+    ls_bit64 c1 = ls_plat_load1:(arg + b + 1);
+    ls_bit64 c2 = ls_plat_load1:(arg + b + 2);
+    ls_bit64 c3 = ls_plat_load1:(arg + b + 3);
+    ls_bit64 c4 = ls_plat_load1:(arg + b + 4);
+    ls_bit64 c5 = ls_plat_load1:(arg + b + 5);
+    or (c0 == 46 && c1 == 108 && c2 == 115 && c3 == 108 && c4 == 105 && c5 == 98) { return 1; };
+    return 0;
+}
+
 open ls_bit64 ld_add_input:(LdOptions *)o,arg:(ls_bit64)arg{
     ls_plat_storeu64:(o.inputs + o.n_inputs * 8),v:arg;
     o.n_inputs = o.n_inputs + 1;
@@ -344,9 +358,23 @@ open ls_bit64 ld_parse_body:(ls_bit64)o0,argc:(ls_bit64)argc,argv:(ls_bit64)argv
             };
         };
         or (alen > 0 && (ls_plat_load1:arg) != 45) {
-            ls_plat_storeu64:(inputs_ptr + n_in * 8),v:arg;
-            n_in = n_in + 1;
-            ls_plat_storeu64:(opt + 8),v:n_in;
+            // 2026-12-20：位置上直接给 .lslib → 当库处理（libs + kind=1），
+            //   不能进 obj 池（当 .o 读会丢 __stubs/__got/__LSLIB 镜像 → 运行 SIGBUS）
+            ls_bit64 is_lslib = ld_ends_lslib:arg,alen:alen;
+            or (is_lslib == 1) {
+                ls_bit64 pls = ls_plat_loadu64:(opt + 112);
+                ls_bit64 nls = ls_plat_loadu64:(opt + 120);
+                ls_bit64 pks = ls_plat_loadu64:(opt + 128);
+                ls_plat_storeu64:(pls + nls * 8),v:arg;
+                ls_plat_storeu64:(pks + nls * 8),v:1;
+                nls = nls + 1;
+                ls_plat_storeu64:(opt + 120),v:nls;
+            };
+            or (is_lslib == 0) {
+                ls_plat_storeu64:(inputs_ptr + n_in * 8),v:arg;
+                n_in = n_in + 1;
+                ls_plat_storeu64:(opt + 8),v:n_in;
+            };
         };
         // 吃掉了下一个 argv 的话多跳一格，否则只跳自己
         or (has_extra == 1) {
