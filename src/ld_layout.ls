@@ -342,13 +342,25 @@ open ls_bit64 sym_assign_addrs:(SymSoA *)syms,objs:(MoObjSoA *)objs,l:(LdLayout 
                 };
             };
             or (obj < objs.n_objs && s_n > 0) {
+                // ★ 2026-12-21：n_sect 是 Mach-O 原节号（1-based），要换算成紧凑下标
+                //   （__lsfinger 每 obj 必然存在但被跳过，所以 s_n-1 一般不等于紧凑下标）
                 ls_bit64 si = s_n - 1;
+                ls_bit64 mi_si = 0;
+                ls_bit64 mi_ns = mo_load_at:objs.n_sects,i:obj;
+                loop (; mi_si < mi_ns ; ; ;) {
+                    ls_bit64 mi_orig = mo_sect_field:objs,obj_idx:obj,si:mi_si,field:8;
+                    or (mi_orig == (s_n - 1)) { si = mi_si; mi_si = mi_ns; };
+                    mi_si = mi_si + 1;
+                };
                 // 该输入节映射到哪个输出节
                 ls_bit64 to_sec = mo_sect_field:objs,obj_idx:obj,si:si,field:0;
                 ls_bit64 out_sec = ls_plat_loadu64:(l.in_to_sec + (obj * 8 + si) * 8);
                 or (out_sec >= 0) {
                     // 坑：value 是符号在输入节内的虚拟地址（含节 addr），
                     //     必须减去节 addr 才是节内偏移；in_sec_off 是输出布局偏移
+                    // ★ 2026-12-21：nlist 的 n_sect 是 Mach-O 原节号（0-based 全节号，含被跳过的节）。
+                    //   原来直接 s_n - 1 当紧凑下标 → 符号为 __lsgdata（原节 3）时取到 __lsfinger（紧凑 2）→
+                    //   __ls_g_p 地址算成 __lsfinger 的 vmaddr（0x100001010）→ 运行崩。
                     ls_bit64 in_base = mo_sect_field:objs,obj_idx:obj,si:si,field:2;   // 输入节 addr
                     ls_bit64 sup_sva = ls_plat_loadu64:(l.sec_vmaddr + out_sec * 8);
                     ls_bit64 sup_io  = ls_plat_loadu64:(l.in_sec_off + (obj * 8 + si) * 8);

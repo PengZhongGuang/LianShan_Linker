@@ -203,7 +203,8 @@ open ls_bit64 mo_sect_kind:(ls_bit64)base,off:(ls_bit64)off{
     ls_bit64 c5 = ls_plat_load1:(base + off + 5);
     // __text
     or (c2 == 116 && c3 == 101 && c4 == 120) { return SEC_TEXT; };      // tex
-    // __lsgdata（连山编译器全局初值镜像节：__ls_globals_base 头 + 各全局变量初值）
+    // __lsgdata（连山编译器全局变量段）→ 并入 SEC_DATA 输出节
+    // ★ 2026-12-21：必须排在 __lsfinger 判断之前（二者前 5 字符都是 "__ls"）
     or (c2 == 108 && c3 == 115 && c4 == 103 && c5 == 100) { return SEC_DATA; };
     // __cstring
     or (c2 == 99 && c3 == 115 && c4 == 116) { return SEC_CSTRING; };    // cst
@@ -268,8 +269,9 @@ open ls_bit64 mo_parse_one:(MoObjSoA *)objs,idx:(ls_bit64)idx,buf:(ls_bit64)buf,
     };
 
     // 4. 遍历 load commands：找 LC_SEGMENT_64 / LC_SYMTAB
-    ls_bit64 sect_blk = mo_rd_grow_one:(64 * 8);   // 每 obj 最多 8 节 × 8 字段
+    ls_bit64 sect_blk = mo_rd_grow_one:(64 * 16);   // 每 obj 最多 8 节 × 16 字段（2026-12-21 加 macho 节号）
     ls_bit64 n_sects = 0;
+    ls_bit64 n_sects_all = 0;   // 累计 Mach-O 节号（跨 segment，0-based，含被跳过节）
     ls_bit64 symoff = 0;
     ls_bit64 nsyms = 0;
     ls_bit64 stroff = 0;
@@ -308,18 +310,21 @@ open ls_bit64 mo_parse_one:(MoObjSoA *)objs,idx:(ls_bit64)idx,buf:(ls_bit64)buf,
                     ls_bit64 sn = mo_u32:buf,off:(sbase + 60); // nreloc
                     ls_bit64 al = mo_u32:buf,off:(sbase + 52); // align
                     ls_bit64 sflags = mo_u32:buf,off:(sbase + 64); // flags
+                    ls_bit64 macho_idx = n_sects_all + si;
                     // 用 mo_store_at 写，避免 sbp 指针别名被优化掉
-                    mo_store_at:sect_blk,i:(n_sects * 8 + 0),v:sk;
-                    mo_store_at:sect_blk,i:(n_sects * 8 + 1),v:so;
-                    mo_store_at:sect_blk,i:(n_sects * 8 + 2),v:sa;
-                    mo_store_at:sect_blk,i:(n_sects * 8 + 3),v:ss;
-                    mo_store_at:sect_blk,i:(n_sects * 8 + 4),v:rl_off2;
-                    mo_store_at:sect_blk,i:(n_sects * 8 + 5),v:sn;
-                    mo_store_at:sect_blk,i:(n_sects * 8 + 6),v:al;
-                    mo_store_at:sect_blk,i:(n_sects * 8 + 7),v:sflags;
+                    mo_store_at:sect_blk,i:(n_sects * 16 + 0),v:sk;
+                    mo_store_at:sect_blk,i:(n_sects * 16 + 1),v:so;
+                    mo_store_at:sect_blk,i:(n_sects * 16 + 2),v:sa;
+                    mo_store_at:sect_blk,i:(n_sects * 16 + 3),v:ss;
+                    mo_store_at:sect_blk,i:(n_sects * 16 + 4),v:rl_off2;
+                    mo_store_at:sect_blk,i:(n_sects * 16 + 5),v:sn;
+                    mo_store_at:sect_blk,i:(n_sects * 16 + 6),v:al;
+                    mo_store_at:sect_blk,i:(n_sects * 16 + 7),v:sflags;
+                    mo_store_at:sect_blk,i:(n_sects * 16 + 8),v:macho_idx;
                     n_sects = n_sects + 1;
                 };
             };
+            n_sects_all = n_sects_all + nsects;
         };
         or (cmd == LC_SYMTAB) {
             symoff  = mo_u32:buf,off:(cmd_off + 8);
@@ -597,16 +602,21 @@ open ls_bit64 mo_read_archive:(MoObjSoA *)objs,buf:(ls_bit64)buf,n:(ls_bit64)n,p
 // ------------------------------------------------------------
 // 读本 .o 第 si 节的字段（kind/off/addr/size/reloff/nreloc/align）
 // ------------------------------------------------------------
+// field: 0=kind 1=offset 2=addr 3=size 4=reloff 5=nreloc 6=align 7=flags 8=macho 节号(0-based)
 open ls_bit64 mo_sect_field:(MoObjSoA *)objs,obj_idx:(ls_bit64)obj_idx,si:(ls_bit64)si,field:(ls_bit64)field{
     ls_bit64 base = ls_plat_loadu64:(objs.sect_blk + obj_idx * 8);
-    return mo_load_at:base,i:(si * 8 + field);
+    return mo_load_at:base,i:(si * 16 + field);
 }
 
 // 打印转发（供其它模块使用；避免各模块重复 extern 触发返回类型歧义）
 open ls_bit64 mo_rd_print:(ls_bit64)p,n:(ls_bit64)n{ return ls_print_str:p,n:n; }
 open ls_bit64 mo_rd_print_cstr:(ls_bit8 *)s{ ls_bit64 p = s; ls_bit64 n = ls_plat_strlen:p; return ls_print_str:p,n:n; }
 open ls_bit64 mo_rd_print_int:(ls_bit64)v{ return ls_print_int:v; }
-open ls_bit64 mo_rd_write:(ls_bit64)fd,buf:(ls_bit64)buf,n:(ls_bit64)n{ return ls_print_str_fd:fd,p:buf,n:n; }
+open ls_bit64 mo_rd_write:(ls_bit64)fd,buf:(ls_bit64)buf,n:(ls_bit64)n{
+    // ★ 2026-12-21：原来走 ls_print_str_fd（按 \0 截断！）→ 文件尾部被截断/重写
+    //   改用 ls_plat_write（write(2) 原样 n 字节）
+    return ls_plat_write:fd,buf:buf,n:n;
+}
 open ls_bit64 mo_rd_strlen:(ls_bit64)s{ return ls_strlen:s; }
 open ls_bit64 mo_rd_open:(ls_bit64)p,f:(ls_bit64)f,m:(ls_bit64)m{ return ls_open:p,f:f,m:m; }
 open ls_bit64 mo_rd_close:(ls_bit64)fd{ return ls_close:fd; }

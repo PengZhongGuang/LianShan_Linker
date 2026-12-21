@@ -188,6 +188,19 @@ open ls_bit64 rel_lookup:(MoObjSoA *)objs,syms:(SymSoA *)syms,oi:(ls_bit64)oi,sy
 // 算一条 relocation 的 S（符号虚拟地址）
 //   r_ext=1 → 走符号表查找；否则 r_sym 是 1-based 节号（同 .o 内节内重定位）
 //   返回 S；遇未映射节返回 (0-1) 表示错误
+// 把 Mach-O 的 section number（1-based，含所有节）换算成 objs.sect_blk 紧凑下标
+//   sect_orig 存的是原 Mach-O 节号（0-based；没存时返回 0-1 让上层报错）
+open ls_bit64 rel_sectnum_to_si:(MoObjSoA *)objs,oi:(ls_bit64)oi,macho_sect:(ls_bit64)macho_sect{
+    ls_bit64 n_sects = mo_load_at:objs.n_sects,i:oi;
+    ls_bit64 si = 0;
+    loop (; si < n_sects ; ; ;) {
+        ls_bit64 orig = mo_sect_field:objs,obj_idx:oi,si:si,field:8;
+        or (orig == macho_sect) { return si; };
+        si = si + 1;
+    };
+    return 0 - 1;
+}
+
 open ls_bit64 rel_sym_addr:(MoObjSoA *)objs,syms:(SymSoA *)syms,l:(LdLayout *)l,oi:(ls_bit64)oi,r_sym:(ls_bit64)r_sym,r_ext:(ls_bit64)r_ext{
     or (r_ext == 1) {
         ls_bit64 gidx = rel_lookup:objs,syms:syms,oi:oi,sym_idx:r_sym;
@@ -198,8 +211,11 @@ open ls_bit64 rel_sym_addr:(MoObjSoA *)objs,syms:(SymSoA *)syms,l:(LdLayout *)l,
         // 无 dyld 环境解析为 0，调用即崩，但不阻塞链接
         return 0;
     };
-    // 节内重定位：r_symbolnum = 节号（1-based）
-    ls_bit64 in_si = r_sym - 1;
+    // 节内重定位：r_symbolnum 是 Mach-O 的 1-based 节号（含被跳过的 __lsfinger 等），
+    //   不是 objs.sect_blk 里的紧凑下标（2026-12-21：以前直接减 1 当紧凑下标 →
+    //   n227 里 __lsgdata 的节号是 3，紧凑下标却是 1，整个取错节）
+    ls_bit64 in_si = rel_sectnum_to_si:objs,oi:oi,macho_sect:(r_sym - 1);
+    or (in_si == (0 - 1)) { return 0 - 1; };
     ls_bit64 in_sect_base = mo_sect_field:objs,obj_idx:oi,si:in_si,field:2;
     ls_bit64 out_to_sec = mo_load_at:l.in_to_sec,i:(oi * 8 + in_si);
     or (out_to_sec == (0 - 1)) {
