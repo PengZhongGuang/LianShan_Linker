@@ -83,7 +83,7 @@ DEST_DIRS="/Users/zihua/Desktop/LianShan_Assembler
 /Users/zihua/Desktop/LianShan_SeeProgram
 /Users/zihua/Desktop/LianShan_SysKernel
 /Users/zihua/Desktop/LianShan_Toolchain
-/Users/zihua/Desktop/unknown_Compiler
+/Users/zihua/Desktop/LianShan_Compiler/lib
 /Users/zihua/Desktop/LianShan_self_bootstrap"
 
 # ------------------------------------------------------------
