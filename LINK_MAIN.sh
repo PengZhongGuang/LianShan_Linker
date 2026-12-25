@@ -305,7 +305,19 @@ fi
 # ============================================================
 STEP=6
 say "复制 ls_link.a / ls_link.lslib / LSL 到 9 个兄弟工程 ..."
-for d in $DEST_DIRS; do
+
+DESTS=(
+    "/Users/zihua/Desktop/LianShan_self_bootstrap"
+    "/Users/zihua/Desktop/LianShan_Compiler/bin"
+    "/Users/zihua/Desktop/LianShan_Assembler"
+    "/Users/zihua/Desktop/LianShan_Platform"
+    "/Users/zihua/Desktop/LianShan_Scripts"
+    "/Users/zihua/Desktop/LianShan_SeeProgram"
+    "/Users/zihua/Desktop/LianShan_SysKernel"
+    "/Users/zihua/Desktop/LianShan_Toolchain"
+)
+
+for d in "${DESTS[@]}"; do
     if [ -d "$d" ]; then
         cp -f "$ROOT/ls_link.a"     "$d/" \
             && cp -f "$ROOT/ls_link.lslib" "$d/" \

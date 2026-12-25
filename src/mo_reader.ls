@@ -49,27 +49,18 @@ open bitGroup MoObjSoA {
 // ------------------------------------------------------------
 // 指针步进（连山 arr[i] 会折叠 i 成 0，见 main.ls 自举坑）
 // ------------------------------------------------------------
+// 2026-12-25 性能：原来是「循环 i 次、每次 +8」的 O(i) 步进 →
+//   热路径（写 13786 条符号表 / 2 万条 patch）变成 O(n²)。
+//   探针验证 base + i*8 乘法寻址正常（没有 arr[i] 折叠成 0 的问题）→ 直接算地址。
 open ls_bit64 mo_load_at:(ls_bit64)base,i:(ls_bit64)i{
-    ls_bit64 cur = base;
-    ls_bit64 n = 0;
-    loop (; n < i ; ; ;) {
-        cur = cur + 8;
-        n = n + 1;
-    };
-    // 坑：`ls_bit64 *p[] = cur; return p[0];` 会被编译器生成
+    // 坑（保留）：`ls_bit64 *p[] = cur; return p[0];` 会被编译器生成
     //     `movq $_mo_load_at, %rax` 且**不发出重定位** → 运行期取到 0
     //     → 直接走平台层 load
-    return ls_plat_loadu64:cur;
+    return ls_plat_loadu64:(base + i * 8);
 }
 
 open ls_bit64 mo_store_at:(ls_bit64)base,i:(ls_bit64)i,v:(ls_bit64)v{
-    ls_bit64 cur = base;
-    ls_bit64 n = 0;
-    loop (; n < i ; ; ;) {
-        cur = cur + 8;
-        n = n + 1;
-    };
-    ls_plat_storeu64:cur,v:v;
+    ls_plat_storeu64:(base + i * 8),v:v;
     return 0;
 }
 

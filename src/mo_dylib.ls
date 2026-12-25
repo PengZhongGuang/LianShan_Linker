@@ -95,6 +95,7 @@ open ls_bit64 mo_dylib_merge:(SymSoA *)syms,path_ptr:(ls_bit64)path_ptr,path_len
                             // G1b（2026-12-18）：保存库内 value（镜像基址 + value = 最终地址）
                             mo_store_at:syms.value,i:idx,v:nval;
                             mo_store_at:syms.out_ext,i:idx,v:1;
+                            sym_ht_put:syms,i:idx;   // 2026-12-25：增量入表（若已建索引）
                         };
                     };
                 };

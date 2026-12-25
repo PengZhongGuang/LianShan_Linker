@@ -79,24 +79,13 @@ open ls_bit64 img_add:(ImgSoA *)t,vm:(ls_bit64)vm,sz:(ls_bit64)sz,buf:(ls_bit64)
     return 1;
 }
 
+// 2026-12-25 性能：原来 O(i) 循环步进 → 改乘法寻址（同 mo_load_at 的改法）
 open ls_bit64 ld_load_at:(ls_bit64)base,i:(ls_bit64)i{
-    ls_bit64 cur = base;
-    ls_bit64 n = 0;
-    loop (; n < i ; ; ;) {
-        cur = cur + 8;
-        n = n + 1;
-    };
-    return ls_plat_loadu64:cur;
+    return ls_plat_loadu64:(base + i * 8);
 }
 
 open ls_bit64 ld_store_at:(ls_bit64)base,i:(ls_bit64)i,v:(ls_bit64)v{
-    ls_bit64 cur = base;
-    ls_bit64 n = 0;
-    loop (; n < i ; ; ;) {
-        cur = cur + 8;
-        n = n + 1;
-    };
-    ls_plat_storeu64:cur,v:v;
+    ls_plat_storeu64:(base + i * 8),v:v;
     return 0;
 }
 
